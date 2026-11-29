@@ -190,7 +190,7 @@ export async function usoArmazenamento() {
 export type ChecklistNF = {
   etapas: { id: number; nome: string; atual: boolean; passada: boolean; itens: { tipo: string; exige_assinatura: boolean; ok: boolean }[] }[];
   assinaturas: { id: number; tipo: string; nome: string; faltam: string[]; invalida: boolean }[];
-  faltamDocumentos: number; faltamAssinaturas: number; sobMedida: boolean;
+  faltamDocumentos: number; faltamAssinaturas: number; sobMedida: boolean; modalidade: ModalidadeSobMedida | null;
 };
 
 /**
@@ -214,9 +214,10 @@ export function nomeDoCampo(c: CampoAssinatura) {
  */
 export async function checklistDaNota(nota: { id: number; status: string; etapa_id: number | null }): Promise<ChecklistNF> {
   const { etapasAtivas } = await import("./fluxo");
-  const [etapas, { tipos, regras }, [sm]] = await Promise.all([etapasAtivas(), regrasDocumentos(), sql`select sob_medida, categoria from notas where id = ${nota.id}`]);
+  const [etapas, { tipos, regras }, [sm]] = await Promise.all([etapasAtivas(), regrasDocumentos(), sql`select sob_medida, sm_modalidade, categoria from notas where id = ${nota.id}`]);
   // Mapa de devolução: nenhum documento é obrigatório
-  if (sm?.categoria === "mapa") return { etapas: [], assinaturas: [], faltamDocumentos: 0, faltamAssinaturas: 0, sobMedida: false };
+  if (sm?.categoria === "mapa") return { etapas: [], assinaturas: [], faltamDocumentos: 0, faltamAssinaturas: 0, sobMedida: false, modalidade: null };
+  const modalidade = sm?.sob_medida ? ((sm.sm_modalidade as ModalidadeSobMedida | null) ?? null) : null;
   const dispensa = (tipo: string) => !!sm?.sob_medida && dispensadoSobMedida(tipo);
   const docs = await sql<{ id: number; tipo_id: number; tipo: string; nome_arquivo: string; mime: string; exige_assinatura: boolean; assinaturas: Assinatura[]; campos: CampoAssinatura[] | null; arquivo_excluido_em: Date | null }[]>`
     select d.id, d.tipo_id, t.nome as tipo, d.nome_arquivo, d.mime, t.exige_assinatura, d.assinaturas, d.campos, d.arquivo_excluido_em
@@ -240,12 +241,12 @@ export async function checklistDaNota(nota: { id: number; status: string; etapa_
   })).filter((e) => e.itens.length);
   const assinaturas = docs.filter((d) => !dispensa(d.tipo)).map((d) => ({
     id: d.id, tipo: d.tipo, nome: d.nome_arquivo,
-    faltam: (d.campos ?? []).filter((c) => !c.assinado && campoExigido(c)).map(nomeDoCampo),
+    faltam: (d.campos ?? []).filter((c) => !c.assinado && campoExigido(c) && !(d.tipo === TIPO_NF && campoDispensadoNaModalidade(c, modalidade))).map(nomeDoCampo),
     invalida: d.assinaturas.some((a) => !a.integra),
   })).filter((d) => d.faltam.length || d.invalida);
   // um documento obrigatório conta uma vez, mesmo exigido em mais de uma etapa
   const faltamTipos = new Set(lista.flatMap((e) => e.itens.filter((x) => !x.ok).map((x) => x.tipo)));
-  return { etapas: lista, assinaturas, faltamDocumentos: faltamTipos.size, faltamAssinaturas: assinaturas.reduce((t, d) => t + d.faltam.length, 0), sobMedida: !!sm?.sob_medida };
+  return { etapas: lista, assinaturas, faltamDocumentos: faltamTipos.size, faltamAssinaturas: assinaturas.reduce((t, d) => t + d.faltam.length, 0), sobMedida: !!sm?.sob_medida, modalidade };
 }
 
 // ------------------------------------------------------------------ envio em partes (arquivos grandes)
@@ -379,26 +380,43 @@ export async function pendenciasAteAgora(notas: { id: number; status: string; et
 /**
  * Ordem das assinaturas do certificado nas NF sob medida (o material não passa pelas etapas: a NF fica no Controle
  * e o certificado vai de setor em setor): Estocagem → Perícia → Fiel de Suprimentos → Gestor. Serviço: só a Estocagem.
+ * Quando a NF chega, o Controle escolhe a modalidade:
+ *  - tramitar: o certificado passa por todos, na ordem;
+ *  - assinado: o certificado já veio assinado (Estocagem e Perícia); só faltam o Fiel de Suprimentos e o Gestor.
  */
 const ORDEM_CERTIFICADO = [/armazenagem|servidor respons/i, /perito/i, /suprimentos/i, /gestor/i];
 const posicaoNaOrdem = (c: CampoAssinatura) => ORDEM_CERTIFICADO.findIndex((r) => r.test(`${c.nome} ${c.rotulo}`));
 
+export type ModalidadeSobMedida = "tramitar" | "assinado";
+export const MODALIDADES_SOB_MEDIDA: Record<ModalidadeSobMedida, string> = {
+  tramitar: "Tramitar o certificado para assinaturas",
+  assinado: "Certificado já assinado (só faltam Fiel de Suprimentos e Gestor)",
+};
+
+/** Campo do certificado que não precisa mais ser assinado na modalidade “já assinado” (Estocagem e Perícia). */
+export function campoDispensadoNaModalidade(c: CampoAssinatura, modalidade: ModalidadeSobMedida | null) {
+  const p = posicaoNaOrdem(c);
+  return modalidade === "assinado" && (p === 0 || p === 1);
+}
+
 export type FilaAssinaturaSobMedida = {
   notaId: number; numero: string; empresa: string; etapa: string | null; servico: boolean; documentoId: number;
+  modalidade: ModalidadeSobMedida | null;
   ordem: { rotulo: string; assinado: boolean; vez: boolean }[]; vez: CampoAssinatura | null;
 };
 
-/** Campos do certificado na ordem, com quem é a vez (o primeiro ainda sem assinatura). */
-function ordemDoCertificado(campos: CampoAssinatura[]) {
-  const doCert = campos.filter((c) => posicaoNaOrdem(c) >= 0).sort((a, b) => posicaoNaOrdem(a) - posicaoNaOrdem(b));
-  const vez = doCert.find((c) => !c.assinado) ?? null;
+/** Campos do certificado na ordem, com quem é a vez (o primeiro ainda sem assinatura). Sem modalidade, não é a vez de ninguém. */
+function ordemDoCertificado(campos: CampoAssinatura[], modalidade: ModalidadeSobMedida | null) {
+  const doCert = campos.filter((c) => posicaoNaOrdem(c) >= 0 && !campoDispensadoNaModalidade(c, modalidade))
+    .sort((a, b) => posicaoNaOrdem(a) - posicaoNaOrdem(b));
+  const vez = modalidade ? doCert.find((c) => !c.assinado) ?? null : null;
   return { vez, ordem: doCert.map((c) => ({ rotulo: nomeDoCampo(c), assinado: c.assinado, vez: c === vez })) };
 }
 
 /** NF sob medida em trâmite com o certificado (PDF da NF) e a ordem das assinaturas. */
 export async function assinaturasSobMedida(): Promise<FilaAssinaturaSobMedida[]> {
-  const docs = await sql<{ id: number; nota_id: number; numero: string; emit_nome: string; tipo_nf: string; etapa: string | null; campos: CampoAssinatura[] | null; mime: string }[]>`
-    select d.id, d.nota_id, n.numero, n.emit_nome, n.tipo_nf, e.nome as etapa, d.campos, d.mime
+  const docs = await sql<{ id: number; nota_id: number; numero: string; emit_nome: string; tipo_nf: string; sm_modalidade: ModalidadeSobMedida | null; etapa: string | null; campos: CampoAssinatura[] | null; mime: string }[]>`
+    select d.id, d.nota_id, n.numero, n.emit_nome, n.tipo_nf, n.sm_modalidade, e.nome as etapa, d.campos, d.mime
     from documentos d join tipos_documento t on t.id = d.tipo_id and t.nome = ${TIPO_NF}
     join notas n on n.id = d.nota_id and n.sob_medida and n.status = 'em_tramite' and n.categoria = 'nf'
     left join etapas e on e.id = n.etapa_id
@@ -413,9 +431,11 @@ export async function assinaturasSobMedida(): Promise<FilaAssinaturaSobMedida[]>
       try { const a = await arquivoDoDocumento(d.id); d.campos = a ? await camposDeAssinatura(a.bytes) : []; } catch { d.campos = []; }
       await sql`update documentos set campos = ${sql.json(d.campos as never)} where id = ${d.id}`;
     }
-    const { vez, ordem } = ordemDoCertificado(d.campos);
-    if (!ordem.length) continue;
-    saida.push({ notaId: d.nota_id, numero: d.numero, empresa: d.emit_nome, etapa: d.etapa, servico: d.tipo_nf === "servico", documentoId: d.id, ordem, vez });
+    if (!d.campos.some((c) => posicaoNaOrdem(c) >= 0)) continue; // PDF sem o certificado
+    const modalidade = d.sm_modalidade ?? null;
+    const { vez, ordem } = ordemDoCertificado(d.campos, modalidade);
+    if (modalidade && !ordem.length) continue; // ex.: serviço com o certificado já assinado: nada a assinar
+    saida.push({ notaId: d.nota_id, numero: d.numero, empresa: d.emit_nome, etapa: d.etapa, servico: d.tipo_nf === "servico", documentoId: d.id, modalidade, ordem, vez });
   }
   return saida;
 }
@@ -429,11 +449,36 @@ export async function sobMedidaParaAssinar(etapaId: number) {
 
 /** Bloqueia assinar o certificado de uma NF sob medida fora da ordem (Estocagem → Perícia → Fiel de Suprimentos → Gestor). */
 export async function ordemSobMedida(documentoId: number, campo: string, campos: CampoAssinatura[]) {
-  const [d] = await sql`select n.sob_medida, t.nome as tipo from documentos d join notas n on n.id = d.nota_id join tipos_documento t on t.id = d.tipo_id where d.id = ${documentoId}`;
+  const [d] = await sql`select n.sob_medida, n.sm_modalidade, t.nome as tipo from documentos d join notas n on n.id = d.nota_id join tipos_documento t on t.id = d.tipo_id where d.id = ${documentoId}`;
   if (!d?.sob_medida || d.tipo !== TIPO_NF) return null;
   const alvo = campos.find((c) => c.nome === campo);
   if (!alvo || posicaoNaOrdem(alvo) < 0) return null;
-  const { vez } = ordemDoCertificado(campos);
-  if (vez && vez.nome !== alvo.nome) return `NF sob medida: as assinaturas do certificado seguem a ordem Estocagem → Perícia → Fiel de Suprimentos → Gestor. Agora é a vez de ${nomeDoCampo(vez)}.`;
+  const modalidade = (d.sm_modalidade as ModalidadeSobMedida | null) ?? null;
+  if (!modalidade) return "NF sob medida: o Controle ainda não escolheu a modalidade do certificado (tramitar para assinaturas ou já assinado). Peça ao Controle para escolher na Minha fila ou na página da NF.";
+  if (campoDispensadoNaModalidade(alvo, modalidade)) return null;
+  const { vez } = ordemDoCertificado(campos, modalidade);
+  if (vez && vez.nome !== alvo.nome) return `NF sob medida: as assinaturas do certificado seguem a ordem ${modalidade === "assinado" ? "Fiel de Suprimentos → Gestor" : "Estocagem → Perícia → Fiel de Suprimentos → Gestor"}. Agora é a vez de ${nomeDoCampo(vez)}.`;
   return null;
+}
+
+/** Quem escolhe a modalidade: o administrador geral ou quem atua no Controle. */
+export function podeEscolherModalidade(u: Usuario, etapas: EtapaBasica[]) {
+  if (u.papel === "admin") return true;
+  return u.papel === "interno" && etapas.some((e) => u.etapas.includes(e.id) && /controle/i.test(`${e.nome} ${e.setor}`));
+}
+
+export async function definirModalidadeSobMedida(u: Usuario, notaId: number, modalidade: ModalidadeSobMedida) {
+  if (!(modalidade in MODALIDADES_SOB_MEDIDA)) throw new Error("Modalidade inválida.");
+  const { etapasAtivas } = await import("./fluxo");
+  if (!podeEscolherModalidade(u, await etapasAtivas())) throw new Error("Só o Controle ou o administrador escolhem a modalidade.");
+  await sql.begin(async (tx) => {
+    const [n] = await tx`select sob_medida, sm_modalidade, status from notas where id = ${notaId} for update`;
+    if (!n) throw new Error("NF não encontrada.");
+    if (!n.sob_medida) throw new Error("A modalidade só se aplica às NF de material sob medida.");
+    if (n.status !== "em_tramite") throw new Error("A NF não está em trâmite.");
+    if (n.sm_modalidade === modalidade) return;
+    await tx`update notas set sm_modalidade = ${modalidade} where id = ${notaId}`;
+    await registrarEvento(tx, { nota_id: notaId, tipo: "ajuste", usuario: u,
+      texto: `NF sob medida — modalidade do certificado: ${MODALIDADES_SOB_MEDIDA[modalidade]}${n.sm_modalidade ? ` (antes: ${MODALIDADES_SOB_MEDIDA[n.sm_modalidade as ModalidadeSobMedida]})` : ""}` });
+  });
 }

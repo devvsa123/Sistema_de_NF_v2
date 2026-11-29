@@ -134,3 +134,17 @@ export async function acaoConcluirEnvio(p: { envio: string; nota: number; tipo: 
     return { erro: `${p.nome}: ${msg(e)}` };
   }
 }
+
+/** NF sob medida: o Controle (ou o administrador) escolhe se o certificado tramita para assinaturas ou se já veio assinado. */
+export async function acaoModalidadeSobMedida(notaId: number, modalidade: "tramitar" | "assinado"): Promise<{ erro?: string }> {
+  const u = await exigirUsuario();
+  try {
+    const { definirModalidadeSobMedida } = await import("@/lib/documentos");
+    await definirModalidadeSobMedida(u, Number(notaId), modalidade);
+  } catch (e) {
+    return { erro: e instanceof Error ? e.message : "Não foi possível salvar a modalidade." };
+  }
+  revalidatePath("/");
+  revalidatePath(`/notas/${notaId}`);
+  return {};
+}

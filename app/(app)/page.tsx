@@ -1,6 +1,8 @@
 import Link from "next/link";
-import { assinaturasSobMedida, etapaDoCampo, pendenciasAteAgora, type PendenciaFila } from "@/lib/documentos";
+import { assinaturasSobMedida, etapaDoCampo, pendenciasAteAgora, podeEscolherModalidade, type PendenciaFila } from "@/lib/documentos";
 import { SobMedidaAssinaturas } from "@/components/SobMedidaAssinaturas";
+import { PrioridadesFila } from "@/components/Prioridades";
+import { prioridadesAbertas } from "@/lib/prioridades";
 import { etapaPreRecebimento } from "@/lib/recebimento";
 import { redirect } from "next/navigation";
 import { exigirUsuario } from "@/lib/auth";
@@ -39,8 +41,17 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
   const sobMedida = !mapa ? await assinaturasSobMedida() : [];
   // quantas NF sob medida aguardam a assinatura de cada etapa (aparece nas abas)
   const vezPorEtapa = new Map<string, number>();
-  for (const s of sobMedida) { const e = s.vez ? etapas[etapaDoCampo(s.vez, etapas)] : null; if (e) vezPorEtapa.set(`e${e.id}`, (vezPorEtapa.get(`e${e.id}`) ?? 0) + 1); }
+  const controle = etapas.find((e) => /controle/i.test(`${e.nome} ${e.setor}`));
+  for (const s of sobMedida) {
+    // sem modalidade escolhida, a NF aguarda o Controle
+    const e = s.vez ? etapas[etapaDoCampo(s.vez, etapas)] : !s.modalidade ? controle : null;
+    if (e) vezPorEtapa.set(`e${e.id}`, (vezPorEtapa.get(`e${e.id}`) ?? 0) + 1);
+  }
   const daVez = (s: (typeof sobMedida)[number]) => !!s.vez && etapas[etapaDoCampo(s.vez, etapas)]?.id === etapa?.id;
+  // prioridades do administrador: o pedido aparece no topo da fila do setor que resolve
+  const prioridades = !mapa ? await prioridadesAbertas() : [];
+  const prioPorEtapa = new Map<string, number>();
+  for (const p of prioridades) prioPorEtapa.set(`e${p.etapa_id}`, (prioPorEtapa.get(`e${p.etapa_id}`) ?? 0) + 1);
   const ehControle = !!etapa && /controle/i.test(`${etapa.nome} ${etapa.setor}`);
   const prazo = etapa ? etapa.prazo_dias : aba.chave === "reprovadas" ? prazoReprov : null;
 
@@ -100,7 +111,8 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
             <span className={`ml-2 rounded-full px-1.5 text-xs ${a.chave === aba.chave ? "bg-white/20" : "bg-slate-100 text-slate-600"}`}>
               {contagem[a.chave] ?? 0}
             </span>
-            {!!vezPorEtapa.get(a.chave) && <span title="NF sob medida aguardando a assinatura deste setor no certificado" className="ml-1 rounded-full bg-violet-600 px-1.5 text-xs text-white">✍ {vezPorEtapa.get(a.chave)}</span>}
+            {!!prioPorEtapa.get(a.chave) && <span title="Prioridades do administrador para este setor" className="ml-1 rounded-full bg-amber-500 px-1.5 text-xs text-white">⚡ {prioPorEtapa.get(a.chave)}</span>}
+            {!!vezPorEtapa.get(a.chave) && <span title="NF sob medida aguardando este setor (assinatura do certificado ou, no Controle, a escolha da modalidade)" className="ml-1 rounded-full bg-violet-600 px-1.5 text-xs text-white">✍ {vezPorEtapa.get(a.chave)}</span>}
           </Link>
         ))}
       </div>
@@ -119,8 +131,10 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
         )}
       </div>
 
+      {etapa && <PrioridadesFila itens={prioridades.filter((p) => p.etapa_id === etapa.id)} />}
+
       {etapa && (ehControle
-        ? <SobMedidaAssinaturas itens={sobMedida} modo="acompanhar" minhaVez={daVez} />
+        ? <SobMedidaAssinaturas itens={sobMedida} modo="acompanhar" minhaVez={daVez} escolhe={podeEscolherModalidade(u, etapas)} />
         : <SobMedidaAssinaturas itens={sobMedida.filter(daVez)} modo="assinar" minhaVez={daVez} />)}
 
       {notas.length === 0 ? (

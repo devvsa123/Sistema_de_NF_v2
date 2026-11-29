@@ -10,7 +10,9 @@ import { AcoesNota } from "@/components/AcoesNota";
 import { FormAcao } from "@/components/FormAcao";
 import { FormObservacao } from "@/components/FormObservacao";
 import { DocumentosNota } from "@/components/DocumentosNota";
+import { podeEscolherModalidade } from "@/lib/documentos";
 import { PacoteFinal } from "@/components/PacoteFinal";
+import { PrioridadesNota } from "@/components/Prioridades";
 import { AmostragemPericia } from "@/components/AmostragemPericia";
 import { exigePacoteFinal } from "@/lib/pacote";
 import { AssinarToken } from "@/components/AssinarToken";
@@ -171,8 +173,9 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
         </div>
       )}
 
+      {interno && !mapa && <PrioridadesNota nota={nota} admin={u.papel === "admin"} />}
       {pacoteFinal && <PacoteFinal notaId={nota.id} numero={nota.numero} empresa={nota.emit_nome} obrigatorio={await exigePacoteFinal()} />}
-      {interno && <DocumentosNota nota={nota} podeAnexar={u.papel === "admin" || (u.papel === "interno" && nota.status !== "finalizada")} ehAdmin={u.papel === "admin"} usuarioId={u.id} />}
+      {interno && <DocumentosNota nota={nota} podeAnexar={u.papel === "admin" || (u.papel === "interno" && nota.status !== "finalizada")} ehAdmin={u.papel === "admin"} usuarioId={u.id} escolheModalidade={podeEscolherModalidade(u, etapas)} />}
 
       {(recebedor || docsReceb.length > 0) && (
         <div className="cartao flex flex-wrap items-start justify-between gap-4 p-5">

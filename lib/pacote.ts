@@ -2,7 +2,7 @@ import "server-only";
 import { sql, type Tx } from "./db";
 import type { Usuario } from "./auth";
 import { registrarEvento } from "./fluxo";
-import { arquivoDoDocumento, campoExigido, dispensadoSobMedida, pendencias } from "./documentos";
+import { arquivoDoDocumento, campoDispensadoNaModalidade, campoExigido, dispensadoSobMedida, pendencias, TIPO_NF, type ModalidadeSobMedida } from "./documentos";
 import { camposDeAssinatura } from "./pdf-assinar";
 import { pdfHistorico, type HistoricoNF } from "./pdf-recebimento";
 import { apagar } from "./arquivos";
@@ -32,7 +32,8 @@ export async function verificarPacote(notaId: number): Promise<VerificacaoPacote
   for (const t of faltando) pend.push(`Falta anexar: ${t.nome}${t.exige_assinatura ? " (assinado)" : ""}.`);
   if (!docs.length) pend.push("A NF não tem documentos anexados.");
   const arquivos: ArquivoPacote[] = [];
-  const [sm] = await sql`select sob_medida from notas where id = ${notaId}`;
+  const [sm] = await sql`select sob_medida, sm_modalidade from notas where id = ${notaId}`;
+  const modalidade = sm?.sob_medida ? ((sm.sm_modalidade as ModalidadeSobMedida | null) ?? null) : null;
   for (const d of docs) {
     if (d.arquivo_excluido_em) { pend.push(`${d.tipo} (${d.nome_arquivo}): o arquivo já foi excluído do sistema.`); continue; }
     const validas = d.assinaturas.filter((a) => a.integra);
@@ -46,7 +47,7 @@ export async function verificarPacote(notaId: number): Promise<VerificacaoPacote
     if (d.mime === "application/pdf") {
       try {
         const a = await arquivoDoDocumento(d.id);
-        const vazios = a ? (await camposDeAssinatura(a.bytes)).filter((c) => !c.assinado && campoExigido(c)) : [];
+        const vazios = a ? (await camposDeAssinatura(a.bytes)).filter((c) => !c.assinado && campoExigido(c) && !(d.tipo === TIPO_NF && campoDispensadoNaModalidade(c, modalidade))) : [];
         if (vazios.length) pend.push(`${d.tipo} (${d.nome_arquivo}): falta assinar ${vazios.map((c) => c.rotulo || c.nome).join(", ")}.`);
       } catch (e) {
         if (e instanceof Error && /excluído|não encontrado/i.test(e.message)) pend.push(`${d.tipo} (${d.nome_arquivo}): ${e.message}`);

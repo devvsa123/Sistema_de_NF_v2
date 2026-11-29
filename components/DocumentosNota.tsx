@@ -6,6 +6,7 @@ import { FormAcao } from "./FormAcao";
 import { EnviarDocumento } from "./EnviarDocumento";
 import { BotaoDocumentos } from "./DocumentosProcesso";
 import { acaoRemoverDocumento } from "@/app/acoes/documentos";
+import { ModalidadeSobMedida } from "./ModalidadeSobMedida";
 
 const tamanho = (b: number) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
@@ -23,8 +24,9 @@ function SeloAssinatura({ a }: { a: Assinatura }) {
 }
 
 /** Quadro "Documentos da NF" na página da nota. */
-export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId }: {
+export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, escolheModalidade }: {
   nota: { id: number; numero: string; status: string; etapa_id: number | null; etapa_nome: string | null }; podeAnexar: boolean; ehAdmin: boolean; usuarioId: number;
+  escolheModalidade?: boolean;
 }) {
   const [docs, tipos, check] = await Promise.all([documentosDaNota(nota.id), tiposDocumento(), checklistDaNota(nota)]);
   const pendentesAtual = new Set(check.etapas.filter((e) => e.atual).flatMap((e) => e.itens.filter((x) => !x.ok).map((x) => x.tipo)));
@@ -41,7 +43,7 @@ export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId }: {
         </div>
       </div>
 
-      <ChecklistNota c={check} />
+      <ChecklistNota c={check} notaId={nota.id} escolhe={!!escolheModalidade && nota.status === "em_tramite"} />
 
       {!docs.length ? <p className="mt-3 text-sm text-slate-500">Nenhum documento anexado.</p> : (
         <div className="mt-3 space-y-4">
@@ -97,11 +99,13 @@ export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId }: {
 }
 
 /** Check-list geral: documentos obrigatórios de todas as etapas e as assinaturas que faltam nos documentos anexados. */
-function ChecklistNota({ c }: { c: ChecklistNF }) {
+function ChecklistNota({ c, notaId, escolhe }: { c: ChecklistNF; notaId: number; escolhe: boolean }) {
   const aviso = c.sobMedida && (
-    <p className="mt-2 rounded-lg bg-violet-50 px-3 py-1.5 text-xs text-violet-900 ring-1 ring-violet-200">
-      <strong>NF sob medida:</strong> TAV, Check-list da Contagem, Relatório e Parecer não são obrigatórios (o material é entregue direto ao usuário). Podem ser anexados normalmente.
-    </p>
+    <div className="mt-2 space-y-1.5 rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-900 ring-1 ring-violet-200">
+      <p><strong>NF sob medida:</strong> TAV, Check-list da Contagem, Relatório e Parecer não são obrigatórios (o material é entregue direto ao usuário). Podem ser anexados normalmente.</p>
+      {escolhe ? <ModalidadeSobMedida notaId={notaId} atual={c.modalidade} />
+        : <p><strong>Modalidade do certificado:</strong> {c.modalidade === "assinado" ? "já assinado (só faltam Fiel de Suprimentos e Gestor)" : c.modalidade === "tramitar" ? "tramitar para assinaturas (Estocagem → Perícia → Fiel de Suprimentos → Gestor)" : <span className="font-semibold text-amber-700">aguardando o Controle escolher</span>}</p>}
+    </div>
   );
   if (!c.etapas.length && !c.assinaturas.length) return aviso ? <div className="mt-4">{aviso}</div> : null;
   const tudoOk = !c.faltamDocumentos && !c.faltamAssinaturas;
