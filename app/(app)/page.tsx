@@ -51,7 +51,8 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
   // prioridades do administrador: o pedido aparece no topo da fila do setor que resolve
   const prioridades = !mapa ? await prioridadesAbertas() : [];
   const prioPorEtapa = new Map<string, number>();
-  for (const p of prioridades) prioPorEtapa.set(`e${p.etapa_id}`, (prioPorEtapa.get(`e${p.etapa_id}`) ?? 0) + 1);
+  // assinatura que espera outra do mesmo documento (ordem do trâmite) só aparece quando chegar a vez do setor
+  for (const p of prioridades) if (!p.aguardando) prioPorEtapa.set(`e${p.etapa_id}`, (prioPorEtapa.get(`e${p.etapa_id}`) ?? 0) + 1);
   const prioPorNota = new Map<number, string[]>();
   for (const p of prioridades) prioPorNota.set(p.nota_id, [...(prioPorNota.get(p.nota_id) ?? []), `${p.rotulo} — ${p.etapa}`]);
   const ehControle = !!etapa && /controle/i.test(`${etapa.nome} ${etapa.setor}`);
@@ -133,7 +134,7 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
         )}
       </div>
 
-      {etapa && <PrioridadesFila itens={prioridades.filter((p) => p.etapa_id === etapa.id)} />}
+      {etapa && <PrioridadesFila itens={prioridades.filter((p) => p.etapa_id === etapa.id && !p.aguardando)} />}
 
       {etapa && (ehControle
         ? <SobMedidaAssinaturas itens={sobMedida} modo="acompanhar" minhaVez={daVez} escolhe={podeEscolherModalidade(u, etapas)} />

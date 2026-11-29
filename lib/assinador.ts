@@ -149,8 +149,13 @@ export async function prepararDocumento(u: Usuario, documentoId: number, alvo: A
   if ("campo" in alvo) {
     // NF sob medida: o certificado é assinado em ordem
     const { ordemSobMedida } = await import("./documentos");
-    const fora = await ordemSobMedida(d.id as number, alvo.campo, await camposDeAssinatura(a.bytes));
+    const camposPdf = await camposDeAssinatura(a.bytes);
+    const fora = await ordemSobMedida(d.id as number, alvo.campo, camposPdf);
     if (fora) throw new Error(fora);
+    // pedido prioritário do administrador: as assinaturas do documento seguem a ordem do trâmite
+    const { ordemPrioridade } = await import("./prioridades");
+    const foraPrio = await ordemPrioridade(d.id as number, alvo.campo, camposPdf);
+    if (foraPrio) throw new Error(foraPrio);
   }
   let gravada: DecisaoGravada | null = null;
   const def = "campo" in alvo ? DECISOES[alvo.campo] : undefined;

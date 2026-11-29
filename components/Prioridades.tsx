@@ -19,6 +19,7 @@ export async function PrioridadesNota({ nota, admin }: { nota: { id: number; sta
       <h2 className="text-[15px] font-semibold text-slate-900">Prioridades do administrador{abertas.length > 0 && <span className="ml-2 rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white">{abertas.length} aberta(s)</span>}</h2>
       <p className="mt-0.5 max-w-3xl text-xs text-slate-500">
         A NF continua na etapa em que está. Cada pendência aparece no topo da fila do setor que resolve e sai sozinha quando o documento é anexado ou a assinatura é feita.
+        As assinaturas de um mesmo documento seguem a ordem do trâmite (no certificado: Estocagem → Perícia → Fiel de Suprimentos → Gestor; nos demais, a ordem das etapas): cada setor só vê o pedido quando chega a sua vez, e quem vem antes e ainda não assinou entra junto no pedido.
         <strong className="text-amber-800"> Enquanto houver pendência aberta, o setor atual não tramita a NF: só o administrador geral.</strong>
       </p>
       {abertas.length > 0 && (
@@ -26,7 +27,9 @@ export async function PrioridadesNota({ nota, admin }: { nota: { id: number; sta
           {abertas.map((p) => (
             <li key={p.id} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2">
               <div>
-                <p><strong className="text-slate-900">{p.rotulo}</strong> <span className="text-slate-600">· {p.etapa}</span></p>
+                <p><strong className="text-slate-900">{p.rotulo}</strong> <span className="text-slate-600">· {p.etapa}</span>
+                  {p.aguardando ? <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600" title="As assinaturas do documento seguem a ordem do trâmite">⏳ aguardando {p.aguardando}</span>
+                    : p.tipo === "assinatura" ? <span className="ml-2 rounded bg-amber-400 px-1.5 py-0.5 text-[11px] font-semibold text-slate-900">✍ vez deste setor</span> : null}</p>
                 <p className="text-xs text-slate-500">{p.observacao ? `${p.observacao} · ` : ""}por {p.criado_por_nome ?? "—"} em {dataHora(p.criado_em)}</p>
               </div>
               {admin && <CancelarPrioridade id={p.id} />}

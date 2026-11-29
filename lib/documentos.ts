@@ -386,6 +386,8 @@ export async function pendenciasAteAgora(notas: { id: number; status: string; et
  */
 const ORDEM_CERTIFICADO = [/armazenagem|servidor respons/i, /perito/i, /suprimentos/i, /gestor/i];
 const posicaoNaOrdem = (c: CampoAssinatura) => ORDEM_CERTIFICADO.findIndex((r) => r.test(`${c.nome} ${c.rotulo}`));
+/** Posição do campo na ordem do certificado (Estocagem, Perícia, Fiel de Suprimentos, Gestor); -1 se não é do certificado. */
+export const posicaoNoCertificado = (nome: string) => posicaoNaOrdem({ nome, rotulo: "" } as CampoAssinatura);
 
 export type ModalidadeSobMedida = "tramitar" | "assinado";
 export const MODALIDADES_SOB_MEDIDA: Record<ModalidadeSobMedida, string> = {
