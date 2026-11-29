@@ -2,16 +2,17 @@
 
 import { revalidatePath } from "next/cache";
 import { exigirUsuario } from "@/lib/auth";
-import { cancelarPrioridade, criarPrioridade } from "@/lib/prioridades";
+import { cancelarPrioridade, criarPrioridades, type ItemPrioridade } from "@/lib/prioridades";
 
 const msg = (e: unknown, padrao: string) => (e instanceof Error ? e.message : padrao);
 
-export async function acaoCriarPrioridade(d: { notaId: number; tipo: "documento" | "assinatura"; etapaId: number; tipoDocumentoId?: number; chave?: string; observacao?: string }): Promise<{ erro?: string }> {
+export async function acaoCriarPrioridades(notaId: number, itens: ItemPrioridade[], observacao: string): Promise<{ erro?: string; criados?: number }> {
   const u = await exigirUsuario();
-  try { await criarPrioridade(u, { ...d, notaId: Number(d.notaId), etapaId: Number(d.etapaId) }); }
-  catch (e) { return { erro: msg(e, "Não foi possível marcar a prioridade.") }; }
-  revalidatePath("/"); revalidatePath(`/notas/${d.notaId}`);
-  return {};
+  let criados = 0;
+  try { criados = await criarPrioridades(u, Number(notaId), Array.isArray(itens) ? itens : [], observacao); }
+  catch (e) { return { erro: msg(e, "Não foi possível marcar as prioridades.") }; }
+  revalidatePath("/"); revalidatePath(`/notas/${notaId}`);
+  return { criados };
 }
 
 export async function acaoCancelarPrioridade(id: number): Promise<{ erro?: string }> {

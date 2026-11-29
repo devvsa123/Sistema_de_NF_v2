@@ -18,7 +18,8 @@ export async function PrioridadesNota({ nota, admin }: { nota: { id: number; sta
     <section className={`cartao p-5 ${abertas.length ? "border-l-4 border-l-amber-500" : ""}`} id="prioridades">
       <h2 className="text-[15px] font-semibold text-slate-900">Prioridades do administrador{abertas.length > 0 && <span className="ml-2 rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white">{abertas.length} aberta(s)</span>}</h2>
       <p className="mt-0.5 max-w-3xl text-xs text-slate-500">
-        A NF continua na etapa em que está. Cada pedido aparece no topo da fila do setor que resolve e sai sozinho quando o documento é anexado ou a assinatura é feita.
+        A NF continua na etapa em que está. Cada pendência aparece no topo da fila do setor que resolve e sai sozinha quando o documento é anexado ou a assinatura é feita.
+        <strong className="text-amber-800"> Enquanto houver pendência aberta, o setor atual não tramita a NF: só o administrador geral.</strong>
       </p>
       {abertas.length > 0 && (
         <ul className="mt-3 divide-y divide-amber-100 rounded-lg border border-amber-200 bg-amber-50/50 text-sm">
@@ -53,7 +54,7 @@ export function PrioridadesFila({ itens }: { itens: Prioridade[] }) {
     <section className="cartao overflow-hidden border-amber-300 ring-2 ring-amber-200">
       <div className="bg-amber-50 px-4 py-3">
         <h2 className="text-sm font-semibold text-slate-900">⚡ Prioridades do administrador ({itens.length})</h2>
-        <p className="text-xs text-slate-500">Resolva primeiro. A NF continua na etapa em que está; o pedido sai daqui sozinho quando o documento for anexado ou a assinatura for feita.</p>
+        <p className="text-xs text-slate-500">Resolva primeiro. A NF continua na etapa em que está, mas fica travada (só o administrador tramita) até todas as pendências serem resolvidas. Cada pedido sai daqui sozinho quando o documento for anexado ou a assinatura for feita.</p>
       </div>
       <ul className="divide-y divide-slate-100">
         {itens.map((p) => (

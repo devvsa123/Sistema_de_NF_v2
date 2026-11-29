@@ -134,6 +134,15 @@ export type OpcoesAcao = { obs?: string; visual?: string; laboratorial?: string;
 /** Executa uma ação de tramitação em uma NF, validando perfil e caminho dentro de uma transação. */
 export async function executarAcao(u: Usuario, notaId: number, acao: Acao, op: OpcoesAcao = {}): Promise<void> {
   let finalizou = false;
+  // pendências marcadas pelo administrador geral: enquanto abertas, só ele tramita a NF
+  if (u.papel !== "admin" && ["avancar", "retornar", "reprovar", "reabrir", "retirar"].includes(acao)) {
+    const [n] = await sql`select id, numero from notas where id = ${notaId}`;
+    if (n) {
+      const { bloqueioPorPrioridades } = await import("./prioridades");
+      const b = await bloqueioPorPrioridades(u, n as { id: number; numero: string });
+      if (b) throw new Error(b);
+    }
+  }
   await sql.begin(async (tx) => {
     const [nota] = await tx<(NotaMov & { categoria: string })[]>`select id, numero, status, etapa_id, arrecadada_em, armazenada_em, id_pa, exige_id_pa, categoria from notas where id = ${notaId} for update`;
     // Mapa de devolução: mesmo caminho, sem exigência de documentos, ID de PA nem pacote final

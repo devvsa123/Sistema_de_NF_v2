@@ -52,6 +52,8 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
   const prioridades = !mapa ? await prioridadesAbertas() : [];
   const prioPorEtapa = new Map<string, number>();
   for (const p of prioridades) prioPorEtapa.set(`e${p.etapa_id}`, (prioPorEtapa.get(`e${p.etapa_id}`) ?? 0) + 1);
+  const prioPorNota = new Map<number, string[]>();
+  for (const p of prioridades) prioPorNota.set(p.nota_id, [...(prioPorNota.get(p.nota_id) ?? []), `${p.rotulo} — ${p.etapa}`]);
   const ehControle = !!etapa && /controle/i.test(`${etapa.nome} ${etapa.setor}`);
   const prazo = etapa ? etapa.prazo_dias : aba.chave === "reprovadas" ? prazoReprov : null;
 
@@ -76,7 +78,7 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
     dias: aba.chave === "armazenar" ? dias(n.dias_arrecadada) : dias(n.dias_etapa),
     farol: prazo !== null ? farol(Number(n.dias_etapa), prazo) : null,
     obs: n.ultima_obs ?? "", comentarios: n.n_comentarios ?? 0, docs: n.n_docs ?? 0, docsFaltando: [...(pend.get(n.id)?.documentos ?? []), ...(pend.get(n.id)?.assinaturas ?? []).map((a) => `assinatura ${a}`)].join(", "),
-    faltaDocs: pend.get(n.id)?.documentos ?? [], faltaAssinaturas: pend.get(n.id)?.assinaturas ?? [], sobMedida: !!n.sob_medida, servico: n.tipo_nf === "servico", parcial: !!n.parcial, parcialMotivo: n.parcial_motivo ?? "", reprovacao: n.status === "em_tramite" ? (n.indicacao_reprovacao ?? "") : "",
+    faltaDocs: pend.get(n.id)?.documentos ?? [], faltaAssinaturas: pend.get(n.id)?.assinaturas ?? [], sobMedida: !!n.sob_medida, servico: n.tipo_nf === "servico", parcial: !!n.parcial, parcialMotivo: n.parcial_motivo ?? "", pendenciasAdmin: prioPorNota.get(n.id), reprovacao: n.status === "em_tramite" ? (n.indicacao_reprovacao ?? "") : "",
     idPa: n.id_pa ?? "", editaIdPa: !mapa && podeEditarIdPa(u, etapas, n),
     exigeIdPa: !mapa && !!n.exige_id_pa && n.status === "em_tramite" && !!etapas.find((x) => x.id === n.etapa_id)?.edita_id_pa, obsOc: n.obs_oc ?? "", arrecadada: !!n.arrecadada_em,
     situacao: aba.chave === "reprovadas" ? `Reprovada em ${n.etapa_nome ?? "—"}` : undefined,

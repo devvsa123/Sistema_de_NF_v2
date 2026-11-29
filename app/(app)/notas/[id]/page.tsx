@@ -13,6 +13,7 @@ import { DocumentosNota } from "@/components/DocumentosNota";
 import { podeEscolherModalidade } from "@/lib/documentos";
 import { PacoteFinal } from "@/components/PacoteFinal";
 import { PrioridadesNota } from "@/components/Prioridades";
+import { prioridadesDaNota } from "@/lib/prioridades";
 import { AmostragemPericia } from "@/components/AmostragemPericia";
 import { exigePacoteFinal } from "@/lib/pacote";
 import { AssinarToken } from "@/components/AssinarToken";
@@ -72,7 +73,13 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
     retirar: { acao: "retirar", rotulo: "Retirada pelo fornecedor" },
     armazenar: { acao: "armazenar", rotulo: "Marcar como armazenada", estilo: "sec" },
   };
-  const botoes = (["retornar", "reabrir", "reprovar", "arrecadar", "armazenar", "retirar", "avancar"] as Acao[]).filter((a) => permitidas.includes(a)).map((a) => ROTULOS[a]);
+  // pendências marcadas pelo administrador geral: enquanto abertas, só ele tramita a NF
+  const travas = interno && !mapa ? (await prioridadesDaNota(nota.id)).filter((p) => !p.resolvido_em) : [];
+  const travada = travas.length > 0 && u.papel !== "admin";
+  const MOVIMENTO: Acao[] = ["retornar", "reabrir", "reprovar", "retirar", "avancar"];
+  const botoes = (["retornar", "reabrir", "reprovar", "arrecadar", "armazenar", "retirar", "avancar"] as Acao[])
+    .filter((a) => permitidas.includes(a) && !(travada && MOVIMENTO.includes(a))).map((a) => ROTULOS[a]);
+  const podiaTramitar = permitidas.some((a) => MOVIMENTO.includes(a));
   const d = nota.dados?.emit ? nota.dados : null; // só exibe os dados da NF-e quando estão completos
   const itens = nota.itens ?? [];
   const historico = interno ? eventos : movs;
@@ -166,10 +173,17 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
         )}
       </div>}
 
-      {botoes.length > 0 && (
+      {(botoes.length > 0 || (travada && podiaTramitar)) && (
         <div className="cartao border-marinha/30 p-5">
           <h2 className="mb-3 text-[15px] font-semibold text-slate-900">Tramitar</h2>
-          <AcoesNota id={nota.id} botoes={botoes} />
+          {travas.length > 0 && (
+            <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
+              ⚡ {travada
+                ? <>Esta NF tem <strong>{travas.length} pendência(s) marcada(s) pelo administrador geral</strong>. Enquanto não forem resolvidas, só o administrador pode tramitá-la. Veja em <a href="#prioridades" className="font-semibold underline">Prioridades do administrador</a>.</>
+                : <>Há {travas.length} pendência(s) aberta(s): os setores não tramitam esta NF até serem resolvidas, mas você, como administrador geral, pode tramitar.</>}
+            </p>
+          )}
+          {botoes.length > 0 && <AcoesNota id={nota.id} botoes={botoes} />}
         </div>
       )}
 
