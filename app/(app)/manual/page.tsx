@@ -220,7 +220,7 @@ export default async function Manual() {
     },
     {
       id: "estoque", titulo: "Itens × estoque (WMS) e plano de caixas", para: ["admin", "interno", "consulta"], conteudo: <>
-        <p>Na página de cada NF com itens (XML ou PDF), o quadro <B>Itens × estoque (WMS)</B> liga cada item da nota ao item do estoque e calcula as caixas pelo padrão de caixa (<B>CXP</B>) do WMS.</p>
+        <p>Na página de cada NF com itens (XML ou PDF), no quadro <B>Itens</B>, o botão <B>Itens × estoque (PI)</B> mostra a tabela que liga cada item da nota ao item do estoque e calcula as caixas pelo padrão de caixa (<B>CXP</B>) do WMS.</p>
         <Lista>
           <li>Exemplo: 101 unidades com CXP 20 = <B>5 caixas cheias + 1 fracionada com 1 unidade</B> = 6 caixas.</li>
           <li>Na fila, o botão <B>Itens</B> ao lado do número da NF abre os itens já ligados ao estoque, com CXP e caixas, sem sair da fila.</li>
@@ -355,7 +355,7 @@ export default async function Manual() {
       id: "detalhe", titulo: "Página da NF", para: TODOS, conteudo: <>
         <Lista>
           {u.papel !== "empresa" && <li><B>Caminho da tramitação</B>: em que etapa a NF está, quando passou por cada uma e quanto tempo ficou.</li>}
-          <li><B>Dados da NF-e</B> e <B>Itens da nota</B>, quando há XML ou PDF anexado. <B>Baixar XML</B> aparece quando o XML foi enviado.</li>
+          <li><B>Dados da NF-e</B> e, no quadro <B>Itens</B> (recolhido), os botões <B>Itens da NF</B> e <B>Itens × estoque (PI)</B>, que mostram uma tabela ou a outra, quando há XML ou PDF anexado. <B>Baixar XML</B> aparece quando o XML foi enviado.</li>
           {u.papel === "empresa"
             ? <li><B>Situação atual</B> e data da <B>última movimentação</B> da NF.</li>
             : <>
@@ -416,7 +416,7 @@ export default async function Manual() {
           <li>Ali se configura a planilha de alocação das UZ, a LOC virtual (REC) e a exigência de todas as UZ alocadas para armazenar.</li>
         </Lista>
         <p className="mt-3 font-semibold text-slate-900">Ajuste do administrador</p>
-        <p>Na página da NF, o quadro <B>Ajuste do administrador</B> coloca a NF em qualquer etapa ou situação, para corrigir erros. O motivo é obrigatório e fica no histórico.</p>
+        <p>Na página da NF, no <B>Caminho da tramitação</B>, o administrador geral clica na etapa para onde a NF deve ir (ou em Finalizada, Retirada pelo fornecedor ou Arquivada, logo abaixo do caminho), escreve a justificativa e confirma em <B>Mover para…</B>. Serve para corrigir erros e acelerar NF; a justificativa é obrigatória e fica no histórico.</p>
         <p className="mt-3 font-semibold text-slate-900">Importar planilha</p>
         <p>Importa usuários e notas da planilha do sistema antigo. Pode ser repetida sem duplicar registros.</p>
       </>,
@@ -444,7 +444,7 @@ export default async function Manual() {
     {
       id: "duvidas", titulo: "Dúvidas frequentes", para: TODOS, conteudo: <dl className="space-y-4">
         {(u.papel === "admin" || u.papel === "interno") && <div><dt className="font-semibold text-slate-900">Não vejo nenhuma aba em Minha fila.</dt><dd>Seu usuário ainda não foi associado a nenhuma etapa. Peça ao administrador.</dd></div>}
-        {(u.papel === "admin" || u.papel === "interno") && <div><dt className="font-semibold text-slate-900">Tramitei uma NF para o lugar errado.</dt><dd>Quem está na etapa seguinte pode devolvê-la. Em outros casos, o administrador corrige pelo Ajuste do administrador.</dd></div>}
+        {(u.papel === "admin" || u.papel === "interno") && <div><dt className="font-semibold text-slate-900">Tramitei uma NF para o lugar errado.</dt><dd>Quem está na etapa seguinte pode devolvê-la. Em outros casos, o administrador corrige clicando na etapa certa no Caminho da tramitação da NF.</dd></div>}
         {podeCadastrar(u) && <div><dt className="font-semibold text-slate-900">O PDF da SEFAZ foi recusado.</dt><dd>Confira se é a consulta completa do Portal da NF-e (não o DANFE) e se todas as páginas foram salvas.</dd></div>}
         <div><dt className="font-semibold text-slate-900">Uma NF não aparece na pesquisa.</dt><dd>Limpe os filtros e pesquise só pelo número. {u.papel === "empresa" ? "Só aparecem notas emitidas pelo CNPJ da sua empresa." : "Se ainda assim não aparecer, ela pode não ter sido cadastrada."}</dd></div>
         <div><dt className="font-semibold text-slate-900">Os horários estão diferentes.</dt><dd>Todas as datas e horas do sistema seguem o horário de Brasília.</dd></div>

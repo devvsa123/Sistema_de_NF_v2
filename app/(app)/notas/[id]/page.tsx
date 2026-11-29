@@ -18,7 +18,9 @@ import { AmostragemPericia } from "@/components/AmostragemPericia";
 import { exigePacoteFinal } from "@/lib/pacote";
 import { AssinarToken } from "@/components/AssinarToken";
 import type { BotaoFila } from "@/components/FilaTabela";
-import { acaoAjusteAdmin, acaoEditarNota } from "@/app/acoes/notas";
+import { acaoEditarNota } from "@/app/acoes/notas";
+import { AjusteCaminho, FormAjusteCaminho, PassoAjuste } from "@/components/AjusteCaminho";
+import { AlternarItens } from "@/components/AlternarItens";
 import { laudosDaNota, podeEmitirLaudo } from "@/lib/laudo";
 import { docsDaNota, numeroTav, podeEmitirRecebimento, podeMinutaTav } from "@/lib/recebimento";
 import { AlocacaoWms, ItensEstoque } from "@/components/ItensEstoque";
@@ -33,6 +35,11 @@ function Campo({ rotulo, children }: { rotulo: string; children: React.ReactNode
       <dd className="mt-0.5 break-words text-sm text-slate-800">{children}</dd>
     </div>
   );
+}
+
+/** Para o administrador, o caminho da tramitação aceita ajustes: clicar na etapa e justificar. */
+function Caminho({ admin, children }: { admin: boolean; children: React.ReactNode }) {
+  return admin ? <AjusteCaminho>{children}</AjusteCaminho> : <>{children}</>;
 }
 
 export default async function DetalheNota({ params, searchParams }: PageProps<"/notas/[id]">) {
@@ -127,8 +134,9 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
       </div>
 
       {/* Caminho da tramitação (só para os usuários internos: o fornecedor vê apenas a situação atual e a última movimentação) */}
-      {interno && <div className="cartao overflow-x-auto p-5">
+      {interno && <Caminho admin={u.papel === "admin"}><div className="cartao p-5" id="caminho">
         <h2 className="mb-4 text-[15px] font-semibold text-slate-900">Caminho da tramitação</h2>
+        <div className="-mx-1 overflow-x-auto px-1 pb-1 pt-1">
         <ol className="flex min-w-max items-start">
           {etapas.map((e, i) => {
             const p = porEtapa.get(e.id);
@@ -141,6 +149,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
             return (
               <li key={e.id} className="flex items-start">
                 {i > 0 && <span className={`mt-4 h-0.5 w-8 sm:w-12 ${passou ? "bg-marinha" : "bg-slate-200"}`} />}
+                <PassoAjuste valor={`etapa:${e.id}`} nome={e.nome} atual={atual && nota.status === "em_tramite"}>
                 <div className="flex w-28 flex-col items-center text-center">
                   <span className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold ${
                     reprovadaAqui ? "bg-red-600 text-white" : atual ? "bg-marinha text-white ring-4 ring-marinha/20" : feito ? "bg-marinha/90 text-white" : "bg-slate-200 text-slate-500"}`}>
@@ -154,24 +163,32 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
                     </span>
                   )}
                 </div>
+                </PassoAjuste>
               </li>
             );
           })}
           <li className="flex items-start">
             <span className={`mt-4 h-0.5 w-8 sm:w-12 ${nota.status === "finalizada" ? "bg-emerald-500" : "bg-slate-200"}`} />
+            <PassoAjuste valor="finalizada" nome="Finalizada" atual={nota.status === "finalizada"}>
             <div className="flex w-28 flex-col items-center text-center">
               <span className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold ${nota.status === "finalizada" ? "bg-emerald-500 text-white" : "bg-slate-200 text-slate-500"}`}>✓</span>
               <span className="mt-1.5 text-xs font-semibold text-slate-700">{interno ? "Finalizada" : "Enviada para o COMRJ"}</span>
               {interno && nota.status === "finalizada" && <span className="text-[11px] text-slate-500">{data(nota.concluida_em)}</span>}
             </div>
+            </PassoAjuste>
           </li>
         </ol>
+        </div>
+        {u.papel === "admin" && <FormAjusteCaminho notaId={nota.id} extras={[
+          ...(nota.status !== "retirada" ? [{ valor: "retirada", nome: "Retirada pelo fornecedor" }] : []),
+          ...(nota.status !== "arquivada" ? [{ valor: "arquivada", nome: "Arquivada" }] : []),
+        ]} />}
         {nota.status === "reprovada" && interno && (
           <p className="mt-4 text-sm text-red-700">
             Reprovada há {dias(nota.dias_etapa)} (prazo para retirada: {prazoReprov} dias).
           </p>
         )}
-      </div>}
+      </div></Caminho>}
 
       {(botoes.length > 0 || (travada && podiaTramitar)) && (
         <div className="cartao border-marinha/30 p-5">
@@ -275,9 +292,11 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
         </div>
       )}
 
+      {/* tabelas de itens recolhidas: um botão mostra os itens da NF, outro os itens × estoque (PI) */}
       {itens.length > 0 && (
+        <AlternarItens qtd={itens.length} estoque={interno ? <ItensEstoque nota={nota} podeCorrigir={u.papel === "admin" || u.papel === "interno"} /> : null} nf={
         <div className="cartao overflow-x-auto">
-          <h2 className="px-5 pt-5 text-[15px] font-semibold text-slate-900">Itens da nota ({itens.length})</h2>
+          <h2 className="px-5 pt-5 text-[15px] font-semibold text-slate-900">Itens da NF ({itens.length})</h2>
           <table className="tabela mt-3">
             <thead>
               <tr><th>#</th><th>Código</th><th>Descrição</th><th>NCM</th><th>CFOP</th><th className="text-right">Qtd.</th><th>Un.</th><th className="text-right">Vl. unitário</th><th className="text-right">Vl. total</th></tr>
@@ -299,9 +318,8 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
             </tbody>
           </table>
         </div>
+        } />
       )}
-
-      {interno && <ItensEstoque nota={nota} podeCorrigir={u.papel === "admin" || u.papel === "interno"} />}
       {interno && <AlocacaoWms nota={nota} podeEditar={podeEditarIdPa(u, etapas, nota)} />}
 
       {!nota.fonte && podeCadastrar(u) && (
@@ -375,23 +393,6 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
               </details>
             )}
 
-            {u.papel === "admin" && (
-              <details className="cartao p-5">
-                <summary className="cursor-pointer text-[15px] font-semibold text-slate-900">Ajuste do administrador</summary>
-                <p className="mt-2 text-xs text-slate-500">Coloca a NF diretamente em qualquer etapa ou situação. Fica registrado no histórico.</p>
-                <FormAcao acao={acaoAjusteAdmin} botao="Aplicar ajuste" className="mt-3 space-y-3" classeBotao="botao-perigo" confirmar="Confirma o ajuste desta NF?">
-                  <input type="hidden" name="id" value={nota.id} />
-                  <select name="destino" className="campo" required defaultValue="">
-                    <option value="" disabled>Mover para…</option>
-                    {etapas.map((e) => <option key={e.id} value={`etapa:${e.id}`}>{e.nome}</option>)}
-                    <option value="finalizada">Finalizada</option>
-                    <option value="retirada">Retirada pelo fornecedor</option>
-                    <option value="arquivada">Arquivada</option>
-                  </select>
-                  <input name="motivo" className="campo" placeholder="Motivo do ajuste" required maxLength={500} />
-                </FormAcao>
-              </details>
-            )}
           </div>
         )}
       </div>}
