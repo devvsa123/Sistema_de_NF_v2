@@ -133,7 +133,8 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
                 <p className="text-sm font-semibold text-slate-800">{NOME_ARQUIVO[t]}</p>
                 {f ? (
                   <p className="mt-1 text-sm">
-                    <a href={`/api/agendamentos/arquivos/${f.id}`} target="_blank" rel="noopener" className="font-medium text-marinha hover:underline">{f.nome}</a>
+                    {f.excluido_em ? <span className="font-medium text-slate-700" title="Depois da chegada, o arquivo fica nos documentos da NF">{f.nome} <span className="text-xs font-normal text-slate-500">(está nos documentos da NF)</span></span>
+                      : <a href={`/api/agendamentos/arquivos/${f.id}`} target="_blank" rel="noopener" className="font-medium text-marinha hover:underline">{f.nome}</a>}
                     <span className="block text-xs text-slate-500">{f.tamanho >= 1048576 ? `${(f.tamanho / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(f.tamanho / 1024))} KB`} · {dataHora(f.criado_em)}</span>
                   </p>
                 ) : <p className="mt-1 text-sm text-red-700">Falta enviar.</p>}

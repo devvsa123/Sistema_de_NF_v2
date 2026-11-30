@@ -1,19 +1,38 @@
 import { exigirAdmin } from "@/lib/auth";
 import { etapasAtivas } from "@/lib/fluxo";
-import { regrasDocumentos, usoArmazenamento } from "@/lib/documentos";
+import { regrasDocumentos } from "@/lib/documentos";
+import { DIAS_AGENDAMENTO, DIAS_CONCLUIDA, ocupacao } from "@/lib/limpeza";
 import { armazenamentoExterno } from "@/lib/arquivos";
 import { Cabecalho } from "@/components/ui";
 import { FormAcao } from "@/components/FormAcao";
-import { acaoSalvarExigenciaPacote, acaoSalvarRegrasDocumentos, acaoSalvarTipoDocumento, acaoTestarArmazenamento } from "@/app/acoes/documentos";
+import { acaoLimparArmazenamento, acaoSalvarExigenciaPacote, acaoSalvarRegrasDocumentos, acaoSalvarTipoDocumento, acaoTestarArmazenamento } from "@/app/acoes/documentos";
 import { exigePacoteFinal } from "@/lib/pacote";
 
 export const metadata = { title: "Documentos da NF — Administração" };
 
-const mb = (b: number) => `${(b / 1048576).toFixed(1)} MB`;
+const mb = (b: number) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(2).replace(".", ",")} GB` : `${(b / 1048576).toFixed(1).replace(".", ",")} MB`);
+const GB = 1073741824;
+
+/** Barra de ocupação diante do limite do plano gratuito. */
+function Barra({ rotulo, usado, limite, detalhe }: { rotulo: string; usado: number; limite: number; detalhe?: string }) {
+  const p = Math.min(100, (usado / limite) * 100);
+  return (
+    <div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+        <span className="font-medium text-slate-800">{rotulo}</span>
+        <span className="text-slate-600">{mb(usado)} de {mb(limite)} ({p.toFixed(p < 1 ? 2 : 0).replace(".", ",")}%)</span>
+      </div>
+      <div className="mt-1 h-2.5 overflow-hidden rounded-full bg-slate-100">
+        <div className={`h-full rounded-full ${p > 80 ? "bg-red-500" : p > 50 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${Math.max(p, 0.5)}%` }} />
+      </div>
+      {detalhe && <p className="mt-1 text-xs text-slate-500">{detalhe}</p>}
+    </div>
+  );
+}
 
 export default async function AdminDocumentos() {
   await exigirAdmin();
-  const [{ tipos, regras }, etapas, uso, exigePacote] = await Promise.all([regrasDocumentos(), etapasAtivas(), usoArmazenamento(), exigePacoteFinal()]);
+  const [{ tipos, regras }, etapas, uso, exigePacote] = await Promise.all([regrasDocumentos(), etapasAtivas(), ocupacao(), exigePacoteFinal()]);
   const r2 = armazenamentoExterno();
   const marcado = (e: number, t: number) => regras.some((r) => r.etapa_id === e && r.tipo_id === t);
   const ativos = tipos.filter((t) => t.ativo);
@@ -85,8 +104,21 @@ export default async function AdminDocumentos() {
         <p className="text-sm text-slate-600">
           {r2 ? "Os arquivos são guardados no Cloudflare R2." : "O Cloudflare R2 ainda não foi configurado: os arquivos estão sendo guardados no banco de dados, que tem pouco espaço no plano gratuito. Configure o R2 (variáveis R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY e R2_BUCKET na Vercel) antes de usar em volume."}
         </p>
-        <p className="text-sm text-slate-700">{uso.arquivos} arquivo(s) · {mb(uso.bytes)} no total{uso.noBanco ? ` · ${mb(uso.noBanco)} no banco de dados` : ""}</p>
-        <FormAcao acao={acaoTestarArmazenamento} botao="Testar armazenamento" classeBotao="botao-sec" className="space-y-2" />
+        <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+          <Barra rotulo="Arquivos (Cloudflare R2, plano gratuito)" usado={uso.bytesR2} limite={10 * GB}
+            detalhe={`${uso.arquivos} arquivo(s) guardados · ${uso.notasAbertas} NF em trâmite${uso.notasAbertas ? ` · média de ${mb(uso.mediaPorNota)} por NF em trâmite` : ""}${uso.bytesNoBanco ? ` · ${mb(uso.bytesNoBanco)} ainda no banco de dados` : ""}`} />
+          <Barra rotulo="Banco de dados (Neon, plano gratuito)" usado={uso.bytesBanco} limite={1 * GB}
+            detalhe={`dados, histórico e eventos de ${uso.notasAbertas + uso.notasConcluidas} NF (os arquivos ficam no R2)`} />
+        </div>
+        <p className="text-xs leading-relaxed text-slate-500">
+          Nenhum documento fica guardado depois da conclusão da NF: com o pacote final conferido, os arquivos saem na finalização; sem ele (trâmite antigo, ajuste),
+          {` ${DIAS_CONCLUIDA}`} dias depois da conclusão. Versões substituídas por outra com mais assinaturas e documentos removidos saem na hora. Os PDFs do agendamento saem
+          quando a NF chega (ficam nos documentos da NF) ou {DIAS_AGENDAMENTO} dias depois de recusado ou cancelado. A limpeza roda todo dia; o histórico e o registro das assinaturas continuam.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <FormAcao acao={acaoTestarArmazenamento} botao="Testar armazenamento" classeBotao="botao-sec" className="space-y-2" />
+          <FormAcao acao={acaoLimparArmazenamento} botao="Fazer a limpeza agora" classeBotao="botao-sec" className="space-y-2" />
+        </div>
       </section>
     </div>
   );

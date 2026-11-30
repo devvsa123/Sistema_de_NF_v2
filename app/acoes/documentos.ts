@@ -148,3 +148,16 @@ export async function acaoModalidadeSobMedida(notaId: number, modalidade: "trami
   revalidatePath(`/notas/${notaId}`);
   return {};
 }
+
+/** Limpeza do armazenamento sob demanda (também roda todo dia pelo agendamento da Vercel). */
+export async function acaoLimparArmazenamento(): Promise<Estado> {
+  await exigirAdmin();
+  try {
+    const { limparArmazenamento } = await import("@/lib/limpeza");
+    const r = await limparArmazenamento();
+    revalidatePath("/admin/documentos");
+    return { ok: `Limpeza feita: ${r.removidos} versão(ões) substituída(s) ou removida(s), ${r.concluidas} arquivo(s) de NF concluídas e ${r.agendamentos} de agendamentos encerrados.` };
+  } catch (e) {
+    return { erro: e instanceof Error ? e.message : "Não foi possível fazer a limpeza." };
+  }
+}

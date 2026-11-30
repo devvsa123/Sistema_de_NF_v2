@@ -92,6 +92,8 @@ export async function concluirAssinatura(u: Usuario, id: number, assinaturaBase6
     if (s.substituicao)
       await registrarEvento(tx, { nota_id: s.nota_id, tipo: "documento", usuario: u, texto: `${r.tipo} assinado por ${ultima.nome} como ${s.substituicao}` });
   });
+  // a versão anterior está contida na nova (assinatura incremental): o arquivo dela não precisa mais ficar guardado
+  if (s.base_documento_id) { const { apagarRemovidos } = await import("./limpeza"); await apagarRemovidos(s.nota_id as number); }
   const extra = s.decisao ? await aplicarDecisao(u, s.nota_id as number, s.decisao as DecisaoGravada, s.substituicao as string | null) : "";
   const [n] = await sql`select numero from notas where id = ${s.nota_id}`;
   return { refazer: false as const, mensagem: `${r.tipo} da NF ${n.numero} assinado por ${ultima.nome}${s.substituicao ? `, ${s.substituicao}` : ""} (${ultima.tipo === "ICP-Brasil" ? "certificado ICP-Brasil" : ultima.tipo}).${extra}` };

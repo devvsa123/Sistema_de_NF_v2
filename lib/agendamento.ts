@@ -50,7 +50,7 @@ export type Agendamento = {
 /** "2026-12-02" → "02/12/2026". */
 export const dataBR = (iso: string | null | undefined) => (iso ? iso.split("-").reverse().join("/") : "—");
 
-export type ArquivoAg = { id: number; agendamento_id: number; tipo: TipoArquivo; nome: string; mime: string; tamanho: number; criado_em: Date; enviado_por: string | null };
+export type ArquivoAg = { id: number; agendamento_id: number; tipo: TipoArquivo; nome: string; mime: string; tamanho: number; criado_em: Date; enviado_por: string | null; excluido_em: Date | null };
 export type EventoAg = { id: number; usuario_nome: string | null; fornecedor: boolean; mensagem: boolean; texto: string; criado_em: Date };
 
 // ------------------------------------------------------------------ permissões
@@ -189,7 +189,7 @@ export async function obterAgendamento(u: Usuario, id: number) {
   if (!a) return null;
   if (a.status === "rascunho" && u.papel === "empresa" && a.empresa_cnpj !== u.empresa_cnpj) return null;
   const [arquivos, eventos] = await Promise.all([
-    sql<ArquivoAg[]>`select id, agendamento_id, tipo, nome, mime, tamanho, criado_em, enviado_por from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null order by tipo`,
+    sql<ArquivoAg[]>`select id, agendamento_id, tipo, nome, mime, tamanho, criado_em, enviado_por, excluido_em from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null order by tipo`,
     sql<EventoAg[]>`select id, usuario_nome, fornecedor, mensagem, texto, criado_em from agendamento_eventos where agendamento_id = ${id} order by criado_em desc, id desc`,
   ]);
   return { ...a, arquivos, eventos };
@@ -197,8 +197,8 @@ export async function obterAgendamento(u: Usuario, id: number) {
 
 /** Arquivo do agendamento (para ver/baixar), conferindo quem pede. */
 export async function arquivoDoAgendamento(u: Usuario, arquivoId: number) {
-  const [r] = await sql`select f.nome, f.mime, f.armazenamento, f.chave, f.conteudo, a.empresa_cnpj from agendamento_arquivos f join agendamentos a on a.id = f.agendamento_id where f.id = ${arquivoId}`;
-  if (!r) return null;
+  const [r] = await sql`select f.nome, f.mime, f.armazenamento, f.chave, f.conteudo, f.excluido_em, a.empresa_cnpj from agendamento_arquivos f join agendamentos a on a.id = f.agendamento_id where f.id = ${arquivoId}`;
+  if (!r || r.excluido_em) return null;
   if (u.papel === "empresa" && r.empresa_cnpj !== u.empresa_cnpj) return null;
   const bytes = r.armazenamento === "banco" ? new Uint8Array(r.conteudo as Buffer) : await ler(r.chave as string);
   return { nome: r.nome as string, mime: r.mime as string, bytes };
@@ -417,6 +417,8 @@ export async function registrarChegada(u: Usuario, id: number) {
   }
   await sql`update agendamentos set status = 'recebido', nota_id = ${r.id}, recebido_em = now(), recebido_por = ${u.nome}, atualizado_em = now() where id = ${id}`;
   await evento(sql, id, u, `Chegada confirmada: NF ${a.numero_nf} cadastrada no Pré-Recebimento${r.anexado ? " (a NF já estava cadastrada: os dados foram anexados)" : ""}`);
+  // os PDFs já estão nos documentos da NF: as cópias do agendamento saem do armazenamento
+  if (!avisos.length) { const { apagarArquivosAgendamento } = await import("./limpeza"); await apagarArquivosAgendamento(id); }
   return { notaId: r.id, numero: a.numero_nf, avisos };
 }
 

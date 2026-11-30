@@ -166,6 +166,11 @@ export async function removerDocumento(u: Usuario, id: number, motivo: string) {
     await tx`update documentos set removido_em = now(), removido_por_nome = ${u.nome}, motivo_remocao = ${motivo.trim().slice(0, 500)} where id = ${id}`;
     await registrarEvento(tx, { nota_id: d.nota_id, tipo: "documento", usuario: u, texto: `${d.tipo} removido: ${d.nome_arquivo}. Motivo: ${motivo.trim()}` });
     return d.nota_id as number;
+  }).then(async (notaId) => {
+    // o documento removido não pode mais ser aberto: o arquivo sai do armazenamento
+    const { apagarRemovidos } = await import("./limpeza");
+    await apagarRemovidos(notaId);
+    return notaId;
   });
 }
 
@@ -181,7 +186,7 @@ export async function regrasDocumentos() {
 export async function usoArmazenamento() {
   const [r] = await sql`select count(*)::int as arquivos, coalesce(sum(tamanho), 0)::bigint as bytes,
                                coalesce(sum(tamanho) filter (where armazenamento = 'banco'), 0)::bigint as no_banco
-                        from documentos where removido_em is null`;
+                        from documentos where arquivo_excluido_em is null`;
   return { arquivos: r.arquivos as number, bytes: Number(r.bytes), noBanco: Number(r.no_banco) };
 }
 
