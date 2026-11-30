@@ -56,10 +56,13 @@ class Danfe {
     return "";
   }
 
-  /** Primeira linha que começa com o título da seção (o canhoto, no topo, também cita "destinatário"). */
-  secao(titulo: string, de = 0): number {
-    const alvo = semAcento(titulo);
-    for (let i = de; i < this.linhas.length; i++) if (semAcento(this.texto(i)).startsWith(alvo)) return i;
+  /** Primeira linha que começa com o título da seção (o canhoto, no topo, também cita "destinatário"). Aceita variações do título. */
+  secao(titulo: string | string[], de = 0): number {
+    const alvos = (Array.isArray(titulo) ? titulo : [titulo]).map(semAcento);
+    for (let i = de; i < this.linhas.length; i++) {
+      const t = semAcento(this.texto(i));
+      if (alvos.some((a) => t.startsWith(a))) return i;
+    }
     return -1;
   }
 
@@ -68,7 +71,19 @@ class Danfe {
   }
 }
 
-const ITEM = /^(\S+)\s+(.+?)\s+(\d{8})\s+(\S{1,6})\s+(\d{4})\s+(\S{1,6})\s+(-?[\d.]+,\d+)\s+(-?[\d.]+,\d+)\s+(-?[\d.]+,\d+)(?:\s|$)/;
+// código, descrição, NCM, CST (ex.: "000", "0/00" ou "5 / 00"), CFOP, unidade e os números da linha (qtd., valor unitário, …)
+const ITEM = /^(\S+)\s+(.+?)\s+(\d{8})\s+(\d{1,3}\s*\/\s*\d{2,3}|\S{1,6})\s+(\d{4})\s+(\S{1,6})\s+((?:-?[\d.]+,\d+\s*)+)/;
+
+/**
+ * Valor total do item: algumas DANFEs têm a coluna "DESC" (desconto) entre o valor unitário e o total.
+ * Procura, depois da qtd. e do valor unitário, o número que corresponde a qtd. × valor unitário; se não houver, o terceiro número.
+ */
+function totalDoItem(nums: number[]) {
+  const [qtd, vUnit] = nums;
+  const esperado = qtd * vUnit;
+  const achado = nums.slice(2, 6).find((v) => Math.abs(v - esperado) <= Math.max(0.05, esperado * 0.005));
+  return achado ?? nums[2] ?? 0;
+}
 
 /** `lidas`: linhas já extraídas do mesmo PDF (a extração consome o buffer). */
 export async function lerDanfe(bytes: Uint8Array, lidas?: LinhaPdf[]): Promise<NFLida> {
@@ -100,7 +115,10 @@ export async function lerDanfe(bytes: Uint8Array, lidas?: LinhaPdf[]): Promise<N
 
   // ----- emitente -----
   const canhoto = tudo.replace(/\n/g, " ").match(/RECEBEMOS DE\s+(.+?)\s+OS PRODUTOS/i)?.[1];
-  let emitNome = limpar(canhoto ?? "");
+  // o canhoto às vezes traz "NOME - Cidade - CNPJ" e o "NF-e" do quadro ao lado
+  let emitNome = limpar((canhoto ?? "").replace(/\s+NF-?e\s*$/i, "")
+    .replace(/\s+-\s+[^-]{2,40}-\s+\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}.*$/, "")
+    .replace(/\s*-?\s*\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}.*$/, ""));
   if (!emitNome) {
     const r = D.rotulo(["IDENTIFICAÇÃO DO EMITENTE"]);
     if (r) emitNome = limpar(D.texto(r.linha + 1).replace(/DANFE.*/i, ""));
@@ -117,7 +135,7 @@ export async function lerDanfe(bytes: Uint8Array, lidas?: LinhaPdf[]): Promise<N
   // ----- destinatário -----
   const sDest = D.secao("DESTINATÁRIO");
   const sFat = D.secao("FATURA", Math.max(sDest, 0));
-  const sImp = D.secao("CÁLCULO DO IMPOSTO", Math.max(sDest, 0));
+  const sImp = D.secao(["CÁLCULO DO IMPOSTO", "CÁLCULO DE IMPOSTO"], Math.max(sDest, 0));
   const fimDest = [sFat, sImp].filter((n) => n > sDest).sort((a, b) => a - b)[0];
   const emissao = D.valor(["DATA DA EMISSÃO", "DATA DE EMISSÃO"], Math.max(sDest, 0)).match(/(\d{2})\/(\d{2})\/(\d{4})/);
 
@@ -133,7 +151,7 @@ export async function lerDanfe(bytes: Uint8Array, lidas?: LinhaPdf[]): Promise<N
 
   // ----- transporte -----
   const sTransp = D.secao("TRANSPORTADOR");
-  const sProd = D.secao("DADOS DOS PRODUTOS");
+  const sProd = D.secao(["DADOS DOS PRODUTOS", "DADOS DO PRODUTO", "DADOS DOS PRODUTO", "PRODUTOS / SERVIÇOS", "DADOS DOS ITENS"]);
   const transp = (...r: string[]) => (sTransp >= 0 ? D.valor(r, sTransp, sProd > sTransp ? sProd : undefined) : "");
   const qVol = transp("QUANTIDADE"), esp = transp("ESPÉCIE");
   const pesoB = numBR(transp("PESO BRUTO")), pesoL = numBR(transp("PESO LÍQUIDO"));
@@ -154,17 +172,21 @@ export async function lerDanfe(bytes: Uint8Array, lidas?: LinhaPdf[]): Promise<N
     if (/dados adicionais|informacoes complementares|calculo do issqn/.test(s)) { dentro = false; continue; }
     if (!dentro) continue;
     const m = txt.match(ITEM);
-    if (m) {
+    const nums = m ? m[7].trim().split(/\s+/).map(numBR) : [];
+    if (m && nums.length >= 3) {
       itens.push({
         n: itens.length + 1, codigo: m[1], descricao: limpar(m[2]), ncm: m[3], cfop: m[5], un: m[6],
-        qtd: numBR(m[7]), vUnit: numBR(m[8]), vTotal: numBR(m[9]),
+        qtd: nums[0], vUnit: nums[1], vTotal: totalDoItem(nums),
       });
       extras.push([]);
       xDesc = l.itens[1]?.x ?? xDesc; // a descrição começa no segundo pedaço da linha do item
     } else if (itens.length && l.itens[0].x >= xDesc - 6) {
       // continuação da descrição / informações adicionais do produto (só a coluna da descrição)
       const pedacos = l.itens.filter((p) => p.x >= xDesc - 6 && p.x < xNcm - 2).map((p) => p.s);
-      if (pedacos.length) extras[extras.length - 1].push(pedacos.join(" "));
+      const ultimo = itens[itens.length - 1];
+      // descrição quebrada com hífen ("… SM-" + "CONV"): continua a própria descrição
+      if (pedacos.length && !extras[extras.length - 1].length && /-$/.test(ultimo.descricao)) ultimo.descricao = limpar(ultimo.descricao + pedacos.join(" "));
+      else if (pedacos.length) extras[extras.length - 1].push(pedacos.join(" "));
     }
   }
   itens.forEach((it, k) => {
@@ -185,7 +207,7 @@ export async function lerDanfe(bytes: Uint8Array, lidas?: LinhaPdf[]): Promise<N
     const partes: string[] = [];
     for (let i = rCpl.linha + 1; i < linhas.length && linhas[i].pag === pag; i++) {
       const txt = D.texto(i);
-      if (/^impresso em/i.test(txt) || /dados dos produtos/i.test(semAcento(txt))) break;
+      if (/^impresso em/i.test(txt) || /^dados dos? produtos?/i.test(semAcento(txt))) break;
       const p = linhas[i].itens.filter((x) => x.x < limite - 2).map((x) => x.s).join(" ");
       if (p) partes.push(p);
     }

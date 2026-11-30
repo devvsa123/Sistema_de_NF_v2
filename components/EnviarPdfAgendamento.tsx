@@ -49,6 +49,7 @@ export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda }: { id?: 
       router.refresh();
     } catch (er) {
       setErro(mensagemDeErro(er));
+      console.error("Envio do PDF do agendamento falhou:", er);
     } finally {
       setProgresso("");
     }
