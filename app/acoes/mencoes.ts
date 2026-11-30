@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { exigirUsuario } from "@/lib/auth";
 import { avisosPendentes, darCiente, destinatarios, type Destinatarios } from "@/lib/mencoes";
+import { notificacoesDe, type Notificacao } from "@/lib/notificacoes";
 
 const operador = (papel: string) => papel === "admin" || papel === "interno";
 
@@ -24,6 +25,13 @@ export async function acaoAvisos(): Promise<{ total: number; itens: AvisoTela[] 
       etapa: a.status === "em_tramite" ? (a.etapa_nome ?? "—") : a.status === "reprovada" ? "Reprovada" : "Concluída",
     })),
   };
+}
+
+/** Sino: as marcações sem ciente e as demais notificações (pedidos de acesso, agendamentos). */
+export async function acaoNotificacoes(): Promise<{ marcacoes: { total: number; itens: AvisoTela[] }; outros: Notificacao[] }> {
+  const u = await exigirUsuario();
+  const [marcacoes, outros] = await Promise.all([operador(u.papel) ? acaoAvisos() : Promise.resolve({ total: 0, itens: [] }), notificacoesDe(u)]);
+  return { marcacoes, outros };
 }
 
 export async function acaoCiente(ids: number[]) {

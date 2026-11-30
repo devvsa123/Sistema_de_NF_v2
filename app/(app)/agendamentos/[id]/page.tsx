@@ -10,6 +10,7 @@ import { FormAcao } from "@/components/FormAcao";
 import { EnviarPdfAgendamento } from "@/components/EnviarPdfAgendamento";
 import { AnaliseAgendamento, ChegadaAgendamento } from "@/components/AgendamentoAcoes";
 import { MensagemAgendamento } from "@/components/MensagemAgendamento";
+import { marcarAgendamentoLido } from "@/lib/notificacoes";
 import { acaoCancelarAgendamento, acaoEnviarAgendamento } from "@/app/acoes/agendamento";
 import { cnpj, dataHora, moeda, numero } from "@/lib/format";
 
@@ -31,6 +32,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
   const u = await exigirUsuario();
   const a = await obterAgendamento(u, Number((await params).id));
   if (!a) notFound();
+  await marcarAgendamentoLido(u, a.id); // as novidades deste agendamento deixam de aparecer no sino
   const enviado = (await searchParams).enviado;
   const fornecedor = u.papel === "empresa";
   const [analista, recebedor, cfg] = await Promise.all([podeAnalisarAgendamento(u), podeReceberAgendamento(u), configAgendamento()]);

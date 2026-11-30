@@ -207,6 +207,18 @@ export default async function Manual() {
       </>,
     },
     {
+      id: "notificacoes", titulo: "Notificações (o sino)", para: TODOS, conteudo: <>
+        <p>No alto da tela, à direita, fica o <B>sino</B>. O número em vermelho é o total de notificações pendentes; clique para ver o resumo e abrir cada uma.</p>
+        <Lista>
+          {u.papel !== "empresa" && <li><B>Mensagens em que você foi marcado</B> e ainda não deu ciente.</li>}
+          {(u.papel === "admin" || u.gerencia_usuarios) && <li><B>Pedidos de acesso de fornecedores</B> aguardando aprovação (saem quando você aprova ou recusa).</li>}
+          {u.papel !== "empresa" && <li>Para quem confere agendamentos: <B>agendamentos aguardando conferência</B> e <B>mensagens novas de fornecedores</B> (saem quando você confere ou abre o agendamento).</li>}
+          {u.papel === "empresa" && <li><B>Novidades do Depósito nos seus agendamentos</B>: mensagens, confirmação da data, ajustes pedidos ou recusa (saem quando você abre o agendamento).</li>}
+        </Lista>
+        <p className="mt-2">Quando chega algo novo, o aviso também abre em destaque no meio da tela (com um bipe) e o título da aba pisca. “Ver depois” fecha o aviso; o sino continua mostrando o que falta.</p>
+      </>,
+    },
+    {
       id: "mensagens", titulo: "Mensagens: marcar pessoas e setores", para: ["admin", "interno"], conteudo: <>
         <p>Para tratar problemas, erros e dúvidas de uma NF sem telefonema nem deslocamento, escreva uma observação e <B>marque</B> a pessoa ou o setor. Tudo fica registrado no histórico da NF.</p>
         <Passos>
