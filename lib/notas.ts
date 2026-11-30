@@ -196,7 +196,7 @@ export type PreviaXml = {
 
 /** PDF: DANFE (gerada pela chave de acesso) ou consulta completa do Portal da NF-e. */
 async function lerPdf(bytes: Uint8Array): Promise<{ nf: NFLida; origem: Origem }> {
-  if (!bytes.length || bytes.length > TAMANHO_MAX_DANFE) throw new Error("Arquivo vazio ou maior que 3 MB.");
+  if (!bytes.length || bytes.length > TAMANHO_MAX_DANFE) throw new Error("Arquivo vazio ou maior que 10 MB.");
   let linhas;
   try {
     linhas = await extrairLinhas(new Uint8Array(bytes)); // cópia: a leitura consome o buffer

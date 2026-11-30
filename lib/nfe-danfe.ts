@@ -13,7 +13,7 @@ import type { DadosNF, ItemNF, NFLida } from "./nfe";
  * dos produtos; se algo não bater, o PDF é recusado.
  */
 
-export const TAMANHO_MAX_DANFE = 3 * 1024 * 1024;
+export const TAMANHO_MAX_DANFE = 10 * 1024 * 1024; // DANFE com logotipo em alta resolução pode passar de 3 MB
 
 /** O texto do PDF é de uma DANFE (e não da consulta do Portal)? */
 export function textoEhDanfe(linhas: LinhaPdf[]) {
@@ -85,9 +85,50 @@ function totalDoItem(nums: number[]) {
   return achado ?? nums[2] ?? 0;
 }
 
+const NUM = /^-?\d{1,3}(?:\.\d{3})*,\d+$|^-?\d+,\d+$/;
+
+/**
+ * Segunda forma de ler os itens, para DANFEs de leiaute livre: cada item é a linha que tem três números em que
+ * quantidade × valor unitário = valor total. A descrição é o texto à esquerda da quantidade (e as linhas seguintes,
+ * até o próximo item); o NCM, a unidade e o CFOP são procurados no bloco do item.
+ */
+function itensPorValores(D: Danfe, sProd: number): ItemNF[] {
+  const linhas = D.linhas;
+  const blocos: { i: number; xQtd: number; qtd: number; vUnit: number; vTotal: number }[] = [];
+  for (let i = sProd + 1; i < linhas.length; i++) {
+    const s = semAcento(D.texto(i));
+    if (/dados adicionais|informacoes complementares|calculo do issqn/.test(s)) break;
+    const nums = linhas[i].itens.filter((p) => NUM.test(p.s.trim())).map((p) => ({ x: p.x, v: numBR(p.s) }));
+    for (let k = 0; k + 2 < nums.length; k++) {
+      const [q, u] = [nums[k], nums[k + 1]];
+      const t = nums.slice(k + 2, k + 5).find((n) => q.v > 0 && u.v > 0 && Math.abs(q.v * u.v - n.v) <= Math.max(0.05, n.v * 0.005));
+      if (t) { blocos.push({ i, xQtd: q.x, qtd: q.v, vUnit: u.v, vTotal: t.v }); break; }
+    }
+  }
+  return blocos.map((b, k) => {
+    const fim = blocos[k + 1]?.i ?? Math.min(linhas.length, b.i + 6);
+    const desc: string[] = [];
+    let bloco = "";
+    for (let i = b.i; i < fim; i++) {
+      const l = linhas[i];
+      if (l.pag !== linhas[b.i].pag) break;
+      if (i > b.i && /dados adicionais|informacoes complementares|calculo do issqn|endereco de entrega/.test(semAcento(D.texto(i)))) break;
+      bloco += " " + D.texto(i);
+      // descrição: o que está à esquerda da quantidade, sem os rótulos/códigos entre colchetes
+      const esquerda = l.itens.filter((p) => p.x < b.xQtd - 30 && !/^(cst|cfop|ncm)\b/i.test(semAcento(p.s)) && !/^\[.*\]$/.test(p.s.trim()) && !NUM.test(p.s.trim())).map((p) => p.s);
+      if (esquerda.length) desc.push(esquerda.join(" "));
+    }
+    const ncm = bloco.match(/NCM\s*:?\s*(\d{8})/i)?.[1] ?? bloco.match(/(?<![\d.,])(\d{8})(?![\d.,])/)?.[1] ?? "";
+    const un = (bloco.match(/\[([A-Z]{1,6})\]/)?.[1] ?? bloco.match(/\b(UN|UND|PC|PCS|PECA|PECAS|MT|MTS|M|KG|PR|PAR|CX|RL|JG|CJ)\b/i)?.[1] ?? "").toUpperCase();
+    const cfop = bloco.match(/CFOP\D{0,6}([1-7]\d{3})\b/i)?.[1] ?? bloco.match(/(?<![\d.,])([5-7]\d{3})(?![\d.,])/)?.[1] ?? "";
+    const descricao = limpar(desc.join(" ").replace(/\[[^\]]*\]/g, " "));
+    return { n: k + 1, codigo: "", descricao: descricao || "Item sem descrição", ncm, cfop, un, qtd: b.qtd, vUnit: b.vUnit, vTotal: b.vTotal };
+  });
+}
+
 /** `lidas`: linhas já extraídas do mesmo PDF (a extração consome o buffer). */
 export async function lerDanfe(bytes: Uint8Array, lidas?: LinhaPdf[]): Promise<NFLida> {
-  if (!lidas && (!bytes.length || bytes.length > TAMANHO_MAX_DANFE)) throw new Error("Arquivo vazio ou maior que 3 MB.");
+  if (!lidas && (!bytes.length || bytes.length > TAMANHO_MAX_DANFE)) throw new Error("Arquivo vazio ou maior que 10 MB.");
   let linhas: LinhaPdf[];
   try {
     linhas = lidas ?? (await extrairLinhas(new Uint8Array(bytes)));
@@ -164,7 +205,7 @@ export async function lerDanfe(bytes: Uint8Array, lidas?: LinhaPdf[]): Promise<N
   for (let i = sProd; i < linhas.length; i++) {
     const l = linhas[i], txt = D.texto(i), s = semAcento(txt);
     if (l.pag !== pagina) { pagina = l.pag; dentro = false; }
-    if (s.includes("descricao do produto") || (s.includes("codigo") && s.includes("ncm"))) {
+    if (s.includes("descricao do produto") || s.includes("descricao produto") || (s.includes("codigo") && s.includes("ncm"))) {
       dentro = true;
       xNcm = l.itens.find((p) => semAcento(p.s).startsWith("ncm"))?.x ?? xNcm;
       continue;
@@ -193,6 +234,8 @@ export async function lerDanfe(bytes: Uint8Array, lidas?: LinhaPdf[]): Promise<N
     const mais = limpar(extras[k].join(" "));
     if (mais) it.infAd = mais;
   });
+  // leiautes sem as colunas de sempre (ex.: item em várias linhas, sem código): procura qtd. × valor unitário = total
+  if (!itens.length) itens.push(...itensPorValores(D, sProd));
   if (!itens.length) throw new Error("Não consegui ler os itens desta DANFE. Envie o XML da NF.");
   const somaItens = itens.reduce((s, i) => s + i.vTotal, 0);
   if (totais.vProd && Math.abs(somaItens - totais.vProd) > 0.05 * itens.length + 0.05)
