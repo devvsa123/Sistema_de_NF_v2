@@ -370,7 +370,7 @@ export default async function Manual() {
       </>,
     },
     {
-      id: "itens", titulo: "Pesquisar itens das notas", para: TODOS, conteudo: <>
+      id: "itens", titulo: "Pesquisar itens das notas", para: ["admin", "interno", "consulta"], conteudo: <>
         <p>Na aba <Ir href="/notas/itens">Itens das notas</Ir>, digite o produto procurado, por exemplo <B>camisa M</B>, <B>gandola camuflado G</B> ou <B>calça 42</B>.</p>
         <Lista>
           <li>A busca considera o nome do produto, a <B>descrição completa</B> informada pela empresa e o código.</li>

@@ -12,6 +12,7 @@ const num = (v: number, casas = 2) => Number(v).toFixed(casas).replace(".", ",")
 export async function GET(req: Request) {
   const u = await usuarioAtual();
   if (!u || u.deve_trocar_senha) return new Response("Não autorizado", { status: 401 });
+  if (!ehInterno(u)) return new Response("A pesquisa de itens é só dos usuários do Depósito.", { status: 403 });
   const f = Object.fromEntries(new URL(req.url).searchParams) as FiltrosItens;
   const { linhas } = await buscarItens(u, f, true);
   const interno = ehInterno(u);

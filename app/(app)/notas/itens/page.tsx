@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { ehInterno, exigirUsuario } from "@/lib/auth";
 import { buscarItens, contarNotasSemItens, ITENS_POR_PAGINA, normalizar, termos, type FiltrosItens } from "@/lib/itens";
 import { listarEmpresas } from "@/lib/notas";
@@ -30,6 +31,7 @@ function Destaque({ texto, q }: { texto: string; q: string }) {
 
 export default async function BuscaItens({ searchParams }: PageProps<"/notas/itens">) {
   const u = await exigirUsuario();
+  if (!ehInterno(u)) redirect("/notas"); // pesquisa de itens: só os usuários do Depósito
   const sp = await searchParams;
   const f: FiltrosItens = Object.fromEntries(Object.entries(sp).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]));
   const interno = ehInterno(u);
