@@ -14,6 +14,7 @@ import { podeEscolherModalidade } from "@/lib/documentos";
 import { PacoteFinal } from "@/components/PacoteFinal";
 import { PrioridadesNota } from "@/components/Prioridades";
 import { prioridadesDaNota } from "@/lib/prioridades";
+import { previsaoDaNota } from "@/lib/previsao";
 import { AmostragemPericia } from "@/components/AmostragemPericia";
 import { exigePacoteFinal } from "@/lib/pacote";
 import { AssinarToken } from "@/components/AssinarToken";
@@ -37,6 +38,9 @@ function Campo({ rotulo, children }: { rotulo: string; children: React.ReactNode
   );
 }
 
+/** “cerca de 5,1 dias” (ou “menos de 1 dia”). */
+const cerca = (d: number) => (d < 1 ? "menos de 1 dia" : `cerca de ${dias(d)}`);
+
 /** Para o administrador, o caminho da tramitação aceita ajustes: clicar na etapa e justificar. */
 function Caminho({ admin, children }: { admin: boolean; children: React.ReactNode }) {
   return admin ? <AjusteCaminho>{children}</AjusteCaminho> : <>{children}</>;
@@ -51,6 +55,8 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
   const mapa = nota.categoria === "mapa"; // Mapa de devolução: trâmite próprio, sem as exigências de documentos das NF
   const [eventos, etapas, prazoReprov, laudos, docsReceb] = await Promise.all([interno ? eventosDaNota(nota.id) : Promise.resolve([] as Evento[]), etapasAtivas(), prazoReprovada(), interno ? laudosDaNota(nota.id) : [], interno ? docsDaNota(nota.id) : []]);
   const perito = podeEmitirLaudo(u, etapas);
+  // posição na fila (PEPS) e previsão de saída do setor e de finalização do trâmite
+  const previsao = interno && !mapa ? await previsaoDaNota(nota.id) : null;
   const recebedor = !mapa && podeEmitirRecebimento(u, etapas, nota);
   const minuta = !mapa && podeMinutaTav(u, etapas, nota);
 
@@ -129,6 +135,37 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
           {interno && nota.status === "reprovada" && <Campo rotulo="Perícia visual">{nota.reprov_visual}</Campo>}
           {interno && nota.status === "reprovada" && <Campo rotulo="Perícia laboratorial">{nota.reprov_laboratorial}</Campo>}
         </dl>
+        {previsao && (
+          <div className="mt-4 rounded-xl border border-sky-200 bg-sky-50/60 p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-sky-800">Posição na fila (PEPS) e previsão</p>
+            <div className="mt-2 grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div>
+                <p className="text-[11px] text-slate-500">Na fila de {previsao.etapa}</p>
+                <p className="text-lg font-bold text-slate-900">{previsao.fila.posicao}º <span className="text-sm font-normal text-slate-500">de {previsao.fila.total}</span></p>
+              </div>
+              <div>
+                <p className="text-[11px] text-slate-500">No ranking geral (em trâmite)</p>
+                <p className="text-lg font-bold text-slate-900">{previsao.geral.posicao}º <span className="text-sm font-normal text-slate-500">de {previsao.geral.total}</span></p>
+              </div>
+              <div>
+                <p className="text-[11px] text-slate-500">Previsão de saída de {previsao.etapa}</p>
+                <p className="text-lg font-bold text-slate-900">{data(previsao.setor.data)} <span className="block text-xs font-normal text-slate-500">{cerca(previsao.setor.dias)}</span></p>
+              </div>
+              <div>
+                <p className="text-[11px] text-slate-500">Previsão de finalização do trâmite</p>
+                <p className="text-lg font-bold text-slate-900">{data(previsao.tramite.data)} <span className="block text-xs font-normal text-slate-500">{cerca(previsao.tramite.dias)}</span></p>
+              </div>
+            </div>
+            <details className="mt-2 text-xs text-slate-600">
+              <summary className="cursor-pointer font-medium text-sky-800">Como a previsão foi calculada</summary>
+              <p className="mt-1">{previsao.etapa}: {previsao.setor.base}{previsao.setor.vazaoSemana !== null ? ` (cerca de ${numero(previsao.setor.vazaoSemana, 1)} NF por semana)` : ""}.</p>
+              <ul className="mt-1 space-y-0.5">
+                {previsao.tramite.etapas.map((e) => <li key={e.nome}>• {e.nome}: {cerca(e.dias)} <span className="text-slate-400">({e.base})</span></li>)}
+              </ul>
+              <p className="mt-1 text-slate-500">Estimativa em dias corridos, pela ordem de chegada ao depósito. Muda com novas NF, devoluções, reprovações e o ritmo de cada setor.</p>
+            </details>
+          </div>
+        )}
         {nota.chave && <p className="mt-3 break-all font-mono text-xs text-slate-400">Chave: {nota.chave}</p>}
         {interno && nota.obs_oc && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><strong>Observações da OC:</strong> {nota.obs_oc}</p>}
       </div>

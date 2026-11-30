@@ -358,6 +358,7 @@ export default async function Manual() {
       id: "detalhe", titulo: "Página da NF", para: TODOS, conteudo: <>
         <Lista>
           {u.papel !== "empresa" && <li><B>Caminho da tramitação</B>: em que etapa a NF está, quando passou por cada uma e quanto tempo ficou.</li>}
+          {u.papel !== "empresa" && <li><B>Posição na fila (PEPS) e previsão</B>, no quadro principal das NF em trâmite: a posição da NF na fila do setor atual e no ranking geral das NF em trâmite (pela ordem de chegada ao depósito), a previsão de saída do setor (NF à frente divididas pela vazão do setor nos últimos 60 dias) e a previsão de finalização do trâmite (somando o tempo típico de cada etapa seguinte nos últimos 180 dias, ou o prazo da etapa quando não há histórico). Em “Como a previsão foi calculada” aparece a conta de cada etapa. É uma estimativa em dias corridos, para orientar a resposta sobre o andamento da NF.</li>}
           <li><B>Dados da NF-e</B> e, no quadro <B>Itens</B> (recolhido), os botões <B>Itens da NF</B> e <B>Itens × estoque (PI)</B>, que mostram uma tabela ou a outra, quando há XML ou PDF anexado. <B>Baixar XML</B> aparece quando o XML foi enviado.</li>
           {u.papel === "empresa"
             ? <li><B>Situação atual</B> e data da <B>última movimentação</B> da NF.</li>
