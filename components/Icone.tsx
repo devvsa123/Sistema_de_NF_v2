@@ -14,6 +14,7 @@ const D: Record<string, string> = {
   menu: "M4 6h16M4 12h16M4 18h16",
   fechar: "M6 6l12 12M18 6L6 18",
   mensagem: "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z",
+  calendario: "M4 6h16v15H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 18h2",
 };
 
 export function Icone({ nome, className = "h-5 w-5" }: { nome: keyof typeof D | string; className?: string }) {

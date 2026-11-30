@@ -1,0 +1,70 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { acaoArquivoAgendamento, acaoIniciarAgendamento, acaoParteAgendamento } from "@/app/acoes/agendamento";
+
+const PARTE = 3 * 1024 * 1024;
+const MAXIMO = 25 * 1024 * 1024;
+
+/**
+ * Envio de um PDF do agendamento, em partes (PDF grande não esbarra no limite de cada requisição).
+ * Sem `id`: é o PDF da NF que cria o agendamento (rascunho) e abre a página dele.
+ */
+export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda }: { id?: number; tipo: "nf" | "laudo" | "etiquetas"; rotulo: string; botao: string; ajuda?: string }) {
+  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [progresso, setProgresso] = useState("");
+  const [erro, setErro] = useState("");
+  const [chave, setChave] = useState(0);
+  const router = useRouter();
+
+  async function enviar(e: React.FormEvent) {
+    e.preventDefault();
+    if (!arquivo) return;
+    setErro("");
+    if (arquivo.size > MAXIMO) { setErro(`O arquivo tem ${(arquivo.size / 1048576).toFixed(1)} MB; o limite é 25 MB. Reduza o PDF e envie de novo.`); return; }
+    if (!/\.pdf$/i.test(arquivo.name) && arquivo.type !== "application/pdf") { setErro("Envie um arquivo PDF. Se forem imagens, junte tudo num único PDF."); return; }
+    const envio = crypto.randomUUID();
+    const total = Math.max(1, Math.ceil(arquivo.size / PARTE));
+    try {
+      for (let p = 0; p < total; p++) {
+        setProgresso(total > 1 ? `Enviando parte ${p + 1} de ${total}…` : "Enviando…");
+        const f = new FormData();
+        f.set("envio", envio); f.set("parte", String(p)); f.set("dados", arquivo.slice(p * PARTE, Math.min(arquivo.size, (p + 1) * PARTE)));
+        const r = await acaoParteAgendamento(f);
+        if (r.erro) throw new Error(r.erro);
+      }
+      setProgresso(tipo === "nf" && !id ? "Lendo a NF…" : "Conferindo e guardando…");
+      const base = { envio, total, tamanho: arquivo.size, nome: arquivo.name };
+      if (!id) {
+        const r = await acaoIniciarAgendamento(base);
+        if (r.erro || !r.id) throw new Error(r.erro ?? "Não foi possível criar o agendamento.");
+        router.push(`/agendamentos/${r.id}`);
+        return;
+      }
+      const r = await acaoArquivoAgendamento({ ...base, id, tipo });
+      if (r.erro) throw new Error(r.erro);
+      setArquivo(null); setChave((c) => c + 1);
+      router.refresh();
+    } catch (er) {
+      setErro(er instanceof Error ? er.message : "A conexão caiu durante o envio. Tente de novo.");
+    } finally {
+      setProgresso("");
+    }
+  }
+
+  return (
+    <form onSubmit={enviar} className="space-y-2">
+      <label className="block">
+        <span className="rotulo">{rotulo}</span>
+        <input key={chave} type="file" accept=".pdf,application/pdf" required disabled={!!progresso} className="campo pt-1.5" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
+      </label>
+      {ajuda && <p className="text-xs text-slate-500">{ajuda}</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <button className="botao h-9 text-sm" disabled={!arquivo || !!progresso}>{progresso ? "Aguarde…" : botao}</button>
+        {progresso && <span className="text-xs text-slate-600">{progresso}</span>}
+      </div>
+      {erro && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
+    </form>
+  );
+}

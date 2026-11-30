@@ -111,6 +111,29 @@ export default async function Manual() {
       </>,
     },
     {
+      id: "agendamento", titulo: "Agendamento de entrega dos fornecedores", para: TODOS, conteudo: <>
+        {u.papel === "empresa" ? <>
+          <p>Em <B>Agendar entrega</B>, agende cada NF antes de trazer o material ao Depósito:</p>
+          <Lista>
+            <li><B>+ Novo agendamento</B> → envie o <B>PDF da DANFE</B> (gerado pelo seu sistema emissor, não digitalizado). O sistema lê os dados da NF.</li>
+            <li>Na página do agendamento, envie o <B>laudo laboratorial</B> (PDF, emitido nos últimos meses exigidos) e as <B>etiquetas no padrão GS1</B> (um PDF com as etiquetas geradas: PI, QR Code, GTIN, descrição, quantidade e tamanho, conforme a MAR 71000/522N).</li>
+            <li>Preencha a OC, o número do processo, se é a primeira entrega da OC, a data de emissão do laudo e os dados da entrega, escolha uma <B>janela livre</B> no calendário e clique em <B>Enviar para conferência</B>.</li>
+            <li>O Depósito confere a NF, o laudo e as etiquetas antes da entrega. A situação muda para <B>Confirmado</B> (com o dia e o horário) ou <B>Ajustes pedidos</B>, com a explicação: corrija e clique em <B>Reenviar para conferência</B>.</li>
+            <li>No dia, apresente o <B>código da entrega</B> e a NF. Você pode cancelar ou mudar o horário pela mesma página (mudar o horário de uma entrega confirmada volta para a conferência).</li>
+          </Lista>
+        </> : <>
+          <p>Os fornecedores agendam as entregas pelo sistema (substitui o formulário e a planilha). Cada fornecedor pede o acesso na tela de login (<B>Solicite o cadastro da sua empresa</B>); o pedido chega preenchido em <B>Administração → Usuários</B>, no quadro <B>Solicitações de acesso de fornecedores</B>, para aprovar ou recusar. O login é o CNPJ, com perfil Fornecedor.</p>
+          <Lista>
+            <li><B>Pedido</B>: o fornecedor envia o PDF da NF (o sistema lê os dados), o laudo laboratorial, as etiquetas GS1 e escolhe uma janela com vaga.</li>
+            <li><B>Conferência prévia</B> (menu <B>Agendamentos</B>): abra a NF, o laudo e as etiquetas, marque o que está conforme e <B>Confirme a entrega</B> (pode trocar o dia ou encaixar numa janela lotada), <B>Peça ajustes</B> (o fornecedor corrige e reenvia) ou <B>Recuse</B> (ex.: OC cancelada, OC sem aceite). Conferem: o administrador geral, o Pré-Recebimento e quem tiver a marca <B>Analisa e confirma agendamentos</B> no cadastro de usuário.</li>
+            <li><B>Calendário</B>: as entregas de cada dia e as vagas das janelas.</li>
+            <li><B>Chegada</B>: na Minha fila do <B>Pré Recebimento</B> aparece o quadro <B>Entregas agendadas para hoje</B>. Marque as que chegaram e clique em <B>Confirmar chegada</B>: a NF é cadastrada no Pré Recebimento (a data de chegada ao depósito é a da confirmação), com a NF, o laudo e as etiquetas nos documentos, e segue o trâmite de sempre (conferência, TAV e assinaturas). Se o fornecedor não vier, use <B>Não compareceu</B>.</li>
+            {u.papel === "admin" && <li><B>Administração → Agendamento (horários)</B>: as janelas de recebimento por dia da semana, quantas entregas cabem em cada uma, a antecedência mínima, até quantos dias à frente se pode agendar, a validade do laudo e os dias sem recebimento (feriados, inventário).</li>}
+          </Lista>
+        </>}
+      </>,
+    },
+    {
       id: "documentos", titulo: "Documentos da NF e assinaturas", para: ["admin", "interno"], conteudo: <>
         <p>Na página de cada NF, o quadro <B>Documentos da NF</B> guarda a NF, a OC, os laudos do fornecedor e os documentos assinados de cada etapa (TAV, Check-list, relatório de ensaio, Parecer da Divisão Técnica…), no lugar da pasta da rede.</p>
         <Passos>

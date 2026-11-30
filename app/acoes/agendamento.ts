@@ -1,0 +1,177 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { exigirUsuario, type Usuario } from "@/lib/auth";
+import { guardarParte, montarEnvio, TAMANHO_MAX } from "@/lib/documentos";
+import {
+  analisarAgendamento, bloquearDia, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, iniciarAgendamento,
+  marcarNaoCompareceu, registrarChegada, salvarConfigAgendamento, salvarJanelas, type TipoArquivo,
+} from "@/lib/agendamento";
+import type { Estado } from "@/components/FormAcao";
+
+const campo = (f: FormData, nome: string) => String(f.get(nome) ?? "").trim();
+const msg = (e: unknown) => (e instanceof Error ? e.message : "Não foi possível concluir.");
+const num = (v: string) => { const n = Number(v.replace(",", ".")); return v && Number.isFinite(n) ? n : null; };
+
+async function usuarioDoAgendamento() {
+  const u = await exigirUsuario();
+  if (u.papel === "consulta") throw new Error("Seu perfil só consulta os agendamentos.");
+  return u;
+}
+
+/** Uma parte do arquivo (PDFs grandes vão em partes, abaixo do limite de cada requisição). */
+export async function acaoParteAgendamento(f: FormData): Promise<{ erro?: string }> {
+  try {
+    const u = await usuarioDoAgendamento();
+    const dados = f.get("dados");
+    if (!(dados instanceof Blob)) return { erro: "Parte do arquivo não recebida." };
+    await guardarParte(u, String(f.get("envio")), Number(f.get("parte")), new Uint8Array(await dados.arrayBuffer()));
+    return {};
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+type Envio = { envio: string; total: number; tamanho: number; nome: string };
+async function juntar(u: Usuario, p: Envio) {
+  if (!(p.tamanho > 0) || p.tamanho > TAMANHO_MAX) throw new Error(`O arquivo tem ${(p.tamanho / 1048576).toFixed(1)} MB; o limite é ${TAMANHO_MAX / 1048576} MB.`);
+  return montarEnvio(u, String(p.envio), Number(p.total), Number(p.tamanho));
+}
+
+/** Passo 1: o PDF da NF cria o rascunho do agendamento. */
+export async function acaoIniciarAgendamento(p: Envio): Promise<{ erro?: string; id?: number }> {
+  try {
+    const u = await usuarioDoAgendamento();
+    const id = await iniciarAgendamento(u, String(p.nome), await juntar(u, p));
+    revalidatePath("/agendamentos");
+    return { id };
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+export async function acaoArquivoAgendamento(p: Envio & { id: number; tipo: TipoArquivo }): Promise<{ erro?: string }> {
+  try {
+    const u = await usuarioDoAgendamento();
+    await enviarArquivoAgendamento(u, Number(p.id), p.tipo, String(p.nome), await juntar(u, p));
+    revalidatePath(`/agendamentos/${p.id}`);
+    return {};
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+/** Passo 2: dados da entrega e a janela; envia para a conferência do Depósito. */
+export async function acaoEnviarAgendamento(_: Estado, f: FormData): Promise<Estado> {
+  const id = Number(f.get("id"));
+  try {
+    const u = await usuarioDoAgendamento();
+    const [data, janela] = campo(f, "janela").split("|");
+    await enviarAgendamento(u, id, {
+      oc: campo(f, "oc"), processo: campo(f, "processo"), primeira_entrega: f.get("primeira_entrega") === "sim", laudo_emissao: campo(f, "laudo_emissao"),
+      volumes: num(campo(f, "volumes")), peso_kg: num(campo(f, "peso_kg")), veiculo: campo(f, "veiculo"),
+      contato_nome: campo(f, "contato_nome"), contato_email: campo(f, "contato_email"), contato_telefone: campo(f, "contato_telefone"), obs: campo(f, "obs"),
+      data, janela_id: Number(janela),
+    });
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+  revalidatePath("/agendamentos");
+  redirect(`/agendamentos/${id}?enviado=1`);
+}
+
+export async function acaoCancelarAgendamento(_: Estado, f: FormData): Promise<Estado> {
+  try {
+    const u = await usuarioDoAgendamento();
+    await cancelarAgendamento(u, Number(f.get("id")), campo(f, "motivo"));
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+  revalidatePath("/agendamentos");
+  revalidatePath(`/agendamentos/${f.get("id")}`);
+  return { ok: "Agendamento cancelado." };
+}
+
+export async function acaoAnalisarAgendamento(p: {
+  id: number; decisao: "confirmar" | "ajustes" | "recusar"; nf_ok: boolean; laudo_ok: boolean; etiquetas_ok: boolean; motivo: string; janela: string;
+}): Promise<{ erro?: string }> {
+  try {
+    const u = await usuarioDoAgendamento();
+    const [data, janela] = String(p.janela || "").split("|");
+    await analisarAgendamento(u, Number(p.id), { decisao: p.decisao, nf_ok: !!p.nf_ok, laudo_ok: !!p.laudo_ok, etiquetas_ok: !!p.etiquetas_ok, motivo: p.motivo, data, janela_id: Number(janela) || undefined });
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+  revalidatePath("/agendamentos");
+  revalidatePath(`/agendamentos/${p.id}`);
+  revalidatePath("/");
+  return {};
+}
+
+/** Pré-Recebimento: confirma a chegada das entregas selecionadas (cadastra as NF no Pré Recebimento). */
+export async function acaoRegistrarChegadas(ids: number[]): Promise<{ feitas: { numero: string; notaId: number }[]; erros: string[] }> {
+  const feitas: { numero: string; notaId: number }[] = [];
+  const erros: string[] = [];
+  let u: Usuario;
+  try { u = await usuarioDoAgendamento(); } catch (e) { return { feitas, erros: [msg(e)] }; }
+  for (const id of ids.slice(0, 50)) {
+    try {
+      const r = await registrarChegada(u, Number(id));
+      feitas.push({ numero: r.numero, notaId: r.notaId });
+      erros.push(...r.avisos.map((a) => `NF ${r.numero}: ${a}`));
+    } catch (e) {
+      erros.push(msg(e));
+    }
+  }
+  revalidatePath("/");
+  revalidatePath("/agendamentos");
+  return { feitas, erros };
+}
+
+export async function acaoNaoCompareceu(id: number): Promise<{ erro?: string }> {
+  try {
+    const u = await usuarioDoAgendamento();
+    await marcarNaoCompareceu(u, Number(id));
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+  revalidatePath("/");
+  revalidatePath("/agendamentos");
+  revalidatePath(`/agendamentos/${id}`);
+  return {};
+}
+
+// ------------------------------------------------------------------ configuração
+
+export async function acaoSalvarCalendario(_: Estado, f: FormData): Promise<Estado> {
+  try {
+    const u = await exigirUsuario();
+    const ids = f.getAll("jid").map(String);
+    const linhas = ids.map((id, i) => ({
+      id: id ? Number(id) : undefined,
+      dia_semana: Number(f.getAll("dia")[i]), inicio: String(f.getAll("inicio")[i]), fim: String(f.getAll("fim")[i]),
+      capacidade: Number(f.getAll("capacidade")[i]), ativo: f.getAll("ativo").map(String).includes(String(i)),
+    })).filter((l) => l.id || (l.inicio && l.fim));
+    await salvarJanelas(u, linhas);
+    await salvarConfigAgendamento(u, { antecedencia: Number(campo(f, "antecedencia")), horizonte: Number(campo(f, "horizonte")), laudoMeses: Number(campo(f, "laudo_meses")) });
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+  revalidatePath("/admin/agendamento");
+  return { ok: "Calendário salvo." };
+}
+
+export async function acaoBloquearDia(_: Estado, f: FormData): Promise<Estado> {
+  try { await bloquearDia(await exigirUsuario(), campo(f, "data"), campo(f, "motivo")); } catch (e) { return { erro: msg(e) }; }
+  revalidatePath("/admin/agendamento");
+  revalidatePath("/agendamentos/calendario");
+  return { ok: "Dia bloqueado." };
+}
+
+export async function acaoDesbloquearDia(_: Estado, f: FormData): Promise<Estado> {
+  try { await desbloquearDia(await exigirUsuario(), campo(f, "data")); } catch (e) { return { erro: msg(e) }; }
+  revalidatePath("/admin/agendamento");
+  revalidatePath("/agendamentos/calendario");
+  return { ok: "Bloqueio removido." };
+}

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { existeAlgumUsuario, usuarioAtual } from "@/lib/auth";
 import { FormAcao } from "@/components/FormAcao";
@@ -23,6 +24,11 @@ export default async function Login() {
         </div>
       </FormAcao>
       <p className="mt-6 text-center text-xs text-slate-500">Esqueceu a senha? Procure o administrador do sistema.</p>
+      <div className="mt-6 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm">
+        <p className="text-slate-600">Fornecedor sem acesso?</p>
+        <Link href="/cadastro-fornecedor" className="font-semibold text-marinha hover:underline">Solicite o cadastro da sua empresa</Link>
+        <p className="mt-1 text-xs text-slate-500">para acompanhar suas NF e agendar entregas.</p>
+      </div>
     </>
   );
 }

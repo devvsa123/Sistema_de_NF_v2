@@ -10,7 +10,11 @@ const campo = (f: FormData, nome: string) => String(f.get(nome) ?? "");
 
 export async function acaoEntrar(_: Estado, f: FormData): Promise<Estado> {
   const erro = await entrar(campo(f, "login"), campo(f, "senha"));
-  if (erro) return { erro };
+  if (erro) {
+    // fornecedor que pediu o acesso pela página de cadastro e ainda não foi aprovado
+    const { situacaoSolicitacao } = await import("@/lib/fornecedores");
+    return { erro: (await situacaoSolicitacao(campo(f, "login"))) ?? erro };
+  }
   redirect("/");
 }
 

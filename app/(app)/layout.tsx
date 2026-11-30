@@ -17,6 +17,7 @@ export default async function LayoutApp({ children }: LayoutProps<"/">) {
         ...(operador ? [{ href: "/", rotulo: "Minha fila", icone: "fila" }, { href: "/mensagens", rotulo: "Mensagens", icone: "mensagem" }] : []),
         { href: "/notas", rotulo: u.papel === "empresa" ? "Minhas notas" : "Notas fiscais", icone: "notas" },
         ...(podeCadastrar(u) ? [{ href: "/notas/nova", rotulo: "Cadastrar NF", icone: "novo" }] : []),
+        { href: "/agendamentos", rotulo: u.papel === "empresa" ? "Agendar entrega" : "Agendamentos", icone: "calendario" },
       ],
     },
     ...(u.papel !== "empresa"
@@ -34,6 +35,7 @@ export default async function LayoutApp({ children }: LayoutProps<"/">) {
           itens: [
             { href: "/admin/caminho", rotulo: "Caminho da tramitação", icone: "caminho" },
             { href: "/admin/usuarios", rotulo: "Usuários", icone: "usuarios" },
+            { href: "/admin/agendamento", rotulo: "Agendamento (horários)", icone: "calendario" },
             { href: "/admin/laudo", rotulo: "Modelos de documentos", icone: "relatorio" },
             { href: "/admin/documentos", rotulo: "Documentos da NF", icone: "notas" },
             { href: "/admin/amostragem", rotulo: "Contagem por pesagem", icone: "notas" },

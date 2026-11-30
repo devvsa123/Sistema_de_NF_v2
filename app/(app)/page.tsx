@@ -2,6 +2,8 @@ import Link from "next/link";
 import { assinaturasSobMedida, etapaDoCampo, pendenciasAteAgora, podeEscolherModalidade, type PendenciaFila } from "@/lib/documentos";
 import { SobMedidaAssinaturas } from "@/components/SobMedidaAssinaturas";
 import { PrioridadesFila } from "@/components/Prioridades";
+import { ChegadasAgendadas } from "@/components/ChegadasAgendadas";
+import { chegadasDoDia, podeReceberAgendamento } from "@/lib/agendamento";
 import { prioridadesAbertas } from "@/lib/prioridades";
 import { etapaPreRecebimento } from "@/lib/recebimento";
 import { redirect } from "next/navigation";
@@ -55,6 +57,17 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
   for (const p of prioridades) if (!p.aguardando) prioPorEtapa.set(`e${p.etapa_id}`, (prioPorEtapa.get(`e${p.etapa_id}`) ?? 0) + 1);
   const prioPorNota = new Map<number, string[]>();
   for (const p of prioridades) prioPorNota.set(p.nota_id, [...(prioPorNota.get(p.nota_id) ?? []), `${p.rotulo} — ${p.etapa}`]);
+  // Pré-Recebimento: entregas agendadas e confirmadas para hoje (a NF entra no trâmite na chegada)
+  const pre = etapaPreRecebimento(etapas);
+  const hojeSP = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
+  const recebeAgendadas = !mapa && !!etapa && !!pre && etapa.id === pre.id && (await podeReceberAgendamento(u));
+  const chegadas = recebeAgendadas
+    ? (await chegadasDoDia()).map((c) => {
+        const dia = c.data ?? hojeSP;
+        return { id: c.id, codigo: c.codigo, empresa: c.empresa_nome, numero: c.numero_nf, oc: c.oc ?? "", volumes: c.volumes,
+          quando: `${dia === hojeSP ? "hoje" : dia.split("-").reverse().join("/")}, ${c.inicio}–${c.fim}`, atrasada: dia < hojeSP };
+      })
+    : [];
   const ehControle = !!etapa && /controle/i.test(`${etapa.nome} ${etapa.setor}`);
   const prazo = etapa ? etapa.prazo_dias : aba.chave === "reprovadas" ? prazoReprov : null;
 
@@ -133,6 +146,8 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
           </>
         )}
       </div>
+
+      {recebeAgendadas && <ChegadasAgendadas itens={chegadas} />}
 
       {etapa && <PrioridadesFila itens={prioridades.filter((p) => p.etapa_id === etapa.id && !p.aguardando)} />}
 

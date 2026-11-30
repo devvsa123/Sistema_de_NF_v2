@@ -1,0 +1,446 @@
+import "server-only";
+import { randomBytes } from "node:crypto";
+import { sql } from "./db";
+import type { Usuario } from "./auth";
+import { etapasAtivas } from "./fluxo";
+import { guardar, ler } from "./arquivos";
+import { sha256 } from "./assinatura";
+import { analisarDocumento, cadastrarPorDocumento } from "./notas";
+import { enviarDocumento, TAMANHO_MAX, TIPO_NF } from "./documentos";
+import { soDigitos } from "./format";
+import { etapaPreRecebimento } from "./recebimento";
+import type { ItemNF } from "./nfe";
+
+/**
+ * Agendamento de entrega dos fornecedores.
+ *
+ * 1. O fornecedor (perfil Fornecedor) envia o PDF da NF: o sistema lê a DANFE e cria um rascunho com os dados da NF.
+ * 2. Completa com o laudo laboratorial (PDF e data de emissão), as etiquetas no padrão GS1 (PDF), os dados da entrega
+ *    e escolhe uma janela livre no calendário → "solicitado".
+ * 3. O Depósito faz a conferência prévia (NF, laudo dentro do prazo, etiquetas) e confirma a data, pede ajustes ou recusa.
+ * 4. No dia, o Pré-Recebimento confirma a chegada: a NF é cadastrada na primeira etapa (Pré Recebimento), com a NF, o laudo
+ *    e as etiquetas nos documentos, e segue o trâmite de sempre (TAV, assinaturas…).
+ */
+
+export type StatusAgendamento = "rascunho" | "solicitado" | "ajustes" | "confirmado" | "recebido" | "recusado" | "cancelado" | "nao_compareceu";
+export const NOME_STATUS_AG: Record<StatusAgendamento, string> = {
+  rascunho: "Rascunho (não enviado)",
+  solicitado: "Aguardando conferência",
+  ajustes: "Ajustes pedidos ao fornecedor",
+  confirmado: "Confirmado",
+  recebido: "Recebido",
+  recusado: "Recusado",
+  cancelado: "Cancelado",
+  nao_compareceu: "Não compareceu",
+};
+export const ATIVOS: StatusAgendamento[] = ["solicitado", "ajustes", "confirmado"];
+export type TipoArquivo = "nf" | "laudo" | "etiquetas";
+export const NOME_ARQUIVO: Record<TipoArquivo, string> = { nf: "Nota fiscal (PDF)", laudo: "Laudo laboratorial (PDF)", etiquetas: "Etiquetas GS1 (PDF)" };
+
+export type Agendamento = {
+  id: number; codigo: string; empresa_cnpj: string; empresa_nome: string; status: StatusAgendamento;
+  chave: string | null; numero_nf: string; serie: string | null; valor: string | null; data_emissao: string | null; oc: string | null; processo: string | null;
+  primeira_entrega: boolean; itens: ItemNF[] | null; laudo_emissao: string | null; volumes: number | null; peso_kg: string | null; veiculo: string | null;
+  contato_nome: string | null; contato_email: string | null; contato_telefone: string | null; obs: string | null;
+  data: string | null; janela_id: number | null; inicio: string | null; fim: string | null;
+  nf_ok: boolean | null; laudo_ok: boolean | null; etiquetas_ok: boolean | null; motivo: string | null; analisado_em: Date | null; analisado_por: string | null;
+  nota_id: number | null; recebido_em: Date | null; recebido_por: string | null; criado_em: Date; atualizado_em: Date;
+};
+/** "2026-12-02" → "02/12/2026". */
+export const dataBR = (iso: string | null | undefined) => (iso ? iso.split("-").reverse().join("/") : "—");
+
+export type ArquivoAg = { id: number; agendamento_id: number; tipo: TipoArquivo; nome: string; mime: string; tamanho: number; criado_em: Date; enviado_por: string | null };
+export type EventoAg = { id: number; usuario_nome: string | null; fornecedor: boolean; texto: string; criado_em: Date };
+
+// ------------------------------------------------------------------ permissões
+
+/** Confere e confirma agendamentos: administrador geral, quem tem a marca "Analisa agendamentos" e o Pré-Recebimento. */
+export async function podeAnalisarAgendamento(u: Usuario) {
+  if (u.papel === "admin") return true;
+  if (u.papel !== "interno") return false;
+  if (u.analisa_agendamento) return true;
+  const pre = etapaPreRecebimento(await etapasAtivas());
+  return !!pre && u.etapas.includes(pre.id);
+}
+
+/** Confirma a chegada (cadastra a NF no Pré Recebimento): administrador, Pré-Recebimento e quem cadastra NF. */
+export async function podeReceberAgendamento(u: Usuario) {
+  if (u.papel === "admin") return true;
+  if (u.papel !== "interno") return false;
+  if (u.pode_cadastrar || u.analisa_agendamento) return true;
+  const pre = etapaPreRecebimento(await etapasAtivas());
+  return !!pre && u.etapas.includes(pre.id);
+}
+
+/** Quem vê os agendamentos: os internos e a consulta (todos), o fornecedor (os seus). */
+function visivel(u: Usuario) {
+  return u.papel === "empresa" ? sql`a.empresa_cnpj = ${u.empresa_cnpj ?? "-"}` : sql`true`;
+}
+
+// ------------------------------------------------------------------ configuração e calendário
+
+export type ConfigAgendamento = { antecedencia: number; horizonte: number; laudoMeses: number };
+export async function configAgendamento(): Promise<ConfigAgendamento> {
+  const linhas = await sql<{ chave: string; valor: string }[]>`select chave, valor from config where chave like 'agendamento_%'`;
+  const v = (k: string, p: number) => { const n = Number(linhas.find((l) => l.chave === k)?.valor); return Number.isFinite(n) && n >= 0 ? n : p; };
+  return { antecedencia: v("agendamento_antecedencia_dias", 2), horizonte: v("agendamento_horizonte_dias", 45), laudoMeses: v("agendamento_laudo_meses", 6) };
+}
+
+export type Janela = { id: number; dia_semana: number; inicio: string; fim: string; capacidade: number; ativo: boolean };
+export const janelas = () => sql<Janela[]>`select id, dia_semana, to_char(inicio, 'HH24:MI') as inicio, to_char(fim, 'HH24:MI') as fim, capacidade, ativo
+                                           from agendamento_janelas order by dia_semana, inicio`;
+export const bloqueios = () => sql<{ data: string; motivo: string }[]>`select to_char(data, 'YYYY-MM-DD') as data, motivo from agendamento_bloqueios where data >= current_date - 30 order by data`;
+
+export type DiaAgenda = {
+  data: string; // AAAA-MM-DD
+  bloqueio: string | null;
+  janelas: { id: number; inicio: string; fim: string; capacidade: number; ocupadas: number; livres: number }[];
+};
+
+const hojeSP = async () => (await sql`select to_char((now() at time zone 'America/Sao_Paulo')::date, 'YYYY-MM-DD') as d`)[0].d as string;
+const somaDias = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+/** Dias com as janelas e as vagas (entregas solicitadas, com ajustes pedidos ou confirmadas ocupam a vaga). */
+export async function agenda(de: string, ate: string, ignorar?: number): Promise<DiaAgenda[]> {
+  const [js, bl, ocup] = await Promise.all([
+    janelas(),
+    sql<{ data: string; motivo: string }[]>`select to_char(data, 'YYYY-MM-DD') as data, motivo from agendamento_bloqueios where data between ${de}::date and ${ate}::date`,
+    sql<{ data: string; janela_id: number; n: number }[]>`
+      select to_char(data, 'YYYY-MM-DD') as data, janela_id, count(*)::int as n from agendamentos
+      where status in ('solicitado', 'ajustes', 'confirmado') and data between ${de}::date and ${ate}::date and id <> ${ignorar ?? 0}
+      group by 1, 2`,
+  ]);
+  const dias: DiaAgenda[] = [];
+  for (let d = de; d <= ate; d = somaDias(d, 1)) {
+    const semana = new Date(`${d}T12:00:00Z`).getUTCDay();
+    dias.push({
+      data: d,
+      bloqueio: bl.find((b) => b.data === d)?.motivo ?? null,
+      janelas: js.filter((j) => j.ativo && j.dia_semana === semana).map((j) => {
+        const ocupadas = ocup.find((o) => o.data === d && o.janela_id === j.id)?.n ?? 0;
+        return { id: j.id, inicio: j.inicio, fim: j.fim, capacidade: j.capacidade, ocupadas, livres: Math.max(0, j.capacidade - ocupadas) };
+      }),
+    });
+  }
+  return dias;
+}
+
+/** Janelas que o fornecedor pode escolher: a partir da antecedência mínima, até o horizonte, sem bloqueio e com vaga. */
+export async function vagasParaFornecedor(ignorar?: number) {
+  const cfg = await configAgendamento();
+  const hoje = await hojeSP();
+  const de = somaDias(hoje, Math.max(1, cfg.antecedencia));
+  return (await agenda(de, somaDias(hoje, cfg.horizonte), ignorar)).filter((d) => !d.bloqueio && d.janelas.some((j) => j.livres > 0));
+}
+
+/** Para o Depósito: todas as janelas de hoje até o horizonte (pode encaixar acima da capacidade). */
+export async function agendaDoDeposito(ignorar?: number) {
+  const cfg = await configAgendamento();
+  const hoje = await hojeSP();
+  return agenda(hoje, somaDias(hoje, cfg.horizonte), ignorar);
+}
+
+async function conferirVaga(data: string, janelaId: number, ignorar: number | null, interno: boolean) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) throw new Error("Escolha a data da entrega.");
+  const cfg = await configAgendamento();
+  const hoje = await hojeSP();
+  if (!interno) {
+    if (data < somaDias(hoje, Math.max(1, cfg.antecedencia))) throw new Error(`A entrega precisa ser agendada com pelo menos ${cfg.antecedencia} dia(s) de antecedência.`);
+    if (data > somaDias(hoje, cfg.horizonte)) throw new Error(`Só é possível agendar até ${cfg.horizonte} dias à frente.`);
+  } else if (data < hoje) throw new Error("A data não pode ser no passado.");
+  const [dia] = await agenda(data, data, ignorar ?? undefined);
+  if (dia.bloqueio) throw new Error(`Não há recebimento em ${data.split("-").reverse().join("/")}: ${dia.bloqueio}.`);
+  const j = dia.janelas.find((x) => x.id === Number(janelaId));
+  if (!j) throw new Error("Escolha um horário de entrega válido para o dia.");
+  if (j.livres <= 0 && !interno) throw new Error("Este horário acabou de ser preenchido. Escolha outro.");
+  return j;
+}
+
+// ------------------------------------------------------------------ consultas
+
+// datas puras como texto AAAA-MM-DD (sem fuso: um Date à meia-noite UTC apareceria como o dia anterior no Brasil)
+const COLS = sql`a.*, to_char(a.inicio, 'HH24:MI') as inicio, to_char(a.fim, 'HH24:MI') as fim, to_char(a.data, 'YYYY-MM-DD') as data,
+  to_char(a.data_emissao, 'YYYY-MM-DD') as data_emissao, to_char(a.laudo_emissao, 'YYYY-MM-DD') as laudo_emissao`;
+
+export async function listarAgendamentos(u: Usuario, f: { status?: string; de?: string; ate?: string; q?: string } = {}) {
+  const c = [visivel(u), sql`a.status <> 'rascunho' or a.criado_por = ${u.id}`];
+  if (f.status === "ativos") c.push(sql`a.status in ('solicitado', 'ajustes', 'confirmado')`);
+  else if (f.status && f.status in NOME_STATUS_AG) c.push(sql`a.status = ${f.status}`);
+  if (f.de && /^\d{4}-\d{2}-\d{2}$/.test(f.de)) c.push(sql`a.data >= ${f.de}::date`);
+  if (f.ate && /^\d{4}-\d{2}-\d{2}$/.test(f.ate)) c.push(sql`a.data <= ${f.ate}::date`);
+  for (const t of (f.q ?? "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 4)) {
+    const like = `%${t.replace(/[\\%_]/g, "\\$&")}%`;
+    c.push(sql`(lower(a.empresa_nome) like ${like} or a.numero_nf like ${like} or coalesce(a.oc, '') like ${like} or lower(a.codigo) like ${like} or a.empresa_cnpj like ${like})`);
+  }
+  const onde = c.map((x) => sql`(${x})`).reduce((a, b) => sql`${a} and ${b}`);
+  return sql<Agendamento[]>`select ${COLS} from agendamentos a where ${onde}
+    order by case a.status when 'solicitado' then 0 when 'ajustes' then 1 when 'confirmado' then 2 when 'rascunho' then 3 else 4 end,
+             a.data nulls last, a.inicio, a.id desc limit 500`;
+}
+
+export async function obterAgendamento(u: Usuario, id: number) {
+  const [a] = await sql<Agendamento[]>`select ${COLS} from agendamentos a where a.id = ${id} and ${visivel(u)}`;
+  if (!a) return null;
+  if (a.status === "rascunho" && u.papel === "empresa" && a.empresa_cnpj !== u.empresa_cnpj) return null;
+  const [arquivos, eventos] = await Promise.all([
+    sql<ArquivoAg[]>`select id, agendamento_id, tipo, nome, mime, tamanho, criado_em, enviado_por from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null order by tipo`,
+    sql<EventoAg[]>`select id, usuario_nome, fornecedor, texto, criado_em from agendamento_eventos where agendamento_id = ${id} order by criado_em desc, id desc`,
+  ]);
+  return { ...a, arquivos, eventos };
+}
+
+/** Arquivo do agendamento (para ver/baixar), conferindo quem pede. */
+export async function arquivoDoAgendamento(u: Usuario, arquivoId: number) {
+  const [r] = await sql`select f.nome, f.mime, f.armazenamento, f.chave, f.conteudo, a.empresa_cnpj from agendamento_arquivos f join agendamentos a on a.id = f.agendamento_id where f.id = ${arquivoId}`;
+  if (!r) return null;
+  if (u.papel === "empresa" && r.empresa_cnpj !== u.empresa_cnpj) return null;
+  const bytes = r.armazenamento === "banco" ? new Uint8Array(r.conteudo as Buffer) : await ler(r.chave as string);
+  return { nome: r.nome as string, mime: r.mime as string, bytes };
+}
+
+export async function contarPendentes() {
+  const [r] = await sql`select count(*) filter (where status = 'solicitado')::int as analisar,
+                               count(*) filter (where status = 'confirmado' and data <= (now() at time zone 'America/Sao_Paulo')::date)::int as chegadas
+                        from agendamentos`;
+  return { analisar: r.analisar as number, chegadas: r.chegadas as number };
+}
+
+/** Entregas confirmadas para hoje (e atrasadas): o Pré-Recebimento confirma a chegada. */
+export async function chegadasDoDia() {
+  return sql<Agendamento[]>`select ${COLS} from agendamentos a
+    where a.status = 'confirmado' and a.data <= (now() at time zone 'America/Sao_Paulo')::date order by a.data, a.inicio, a.id`;
+}
+
+// ------------------------------------------------------------------ escrita
+
+async function evento(db: typeof sql, agendamentoId: number, u: Usuario | null, texto: string) {
+  await db`insert into agendamento_eventos (agendamento_id, usuario_nome, fornecedor, texto)
+           values (${agendamentoId}, ${u?.nome ?? "Sistema"}, ${u?.papel === "empresa"}, ${texto})`;
+}
+
+const novoCodigo = () => randomBytes(4).toString("hex").toUpperCase().slice(0, 6);
+
+async function guardarArquivo(u: Usuario, agendamentoId: number, tipo: TipoArquivo, nome: string, bytes: Uint8Array) {
+  if (!bytes.length) throw new Error(`${NOME_ARQUIVO[tipo]}: o arquivo está vazio.`);
+  if (bytes.length > TAMANHO_MAX) throw new Error(`${NOME_ARQUIVO[tipo]}: o arquivo tem ${(bytes.length / 1048576).toFixed(1)} MB; o limite é ${TAMANHO_MAX / 1048576} MB.`);
+  if (Buffer.from(bytes.subarray(0, 1024)).toString("latin1").indexOf("%PDF") < 0) throw new Error(`${NOME_ARQUIVO[tipo]}: envie um arquivo PDF (se forem imagens, junte tudo num único PDF).`);
+  const hash = sha256(bytes);
+  const limpo = nome.replace(/[^\w.\- ()À-ÿ]/g, "_").slice(-120) || `${tipo}.pdf`;
+  const local = await guardar(`agendamentos/${agendamentoId}/${tipo}-${hash.slice(0, 12)}.pdf`, bytes, "application/pdf");
+  await sql.begin(async (tx) => {
+    await tx`update agendamento_arquivos set substituido_em = now() where agendamento_id = ${agendamentoId} and tipo = ${tipo} and substituido_em is null`;
+    await tx`insert into agendamento_arquivos (agendamento_id, tipo, nome, mime, tamanho, sha256, armazenamento, chave, conteudo, enviado_por)
+             values (${agendamentoId}, ${tipo}, ${limpo}, 'application/pdf', ${bytes.length}, ${hash}, ${local.armazenamento}, ${local.chave},
+                     ${local.armazenamento === "banco" ? Buffer.from(bytes) : null}, ${u.nome})`;
+    await evento(tx as never, agendamentoId, u, `${NOME_ARQUIVO[tipo]} enviado: ${limpo}`);
+  });
+}
+
+/** Passo 1: o fornecedor envia o PDF da NF; o sistema lê a DANFE e cria o rascunho com os dados da NF. */
+export async function iniciarAgendamento(u: Usuario, nome: string, bytes: Uint8Array) {
+  if (u.papel !== "empresa" || !u.empresa_cnpj) throw new Error("Só o fornecedor cria agendamentos (pelo login com o CNPJ da empresa).");
+  let previa;
+  try {
+    previa = await analisarDocumento({ tipo: "pdf", conteudo: Buffer.from(bytes).toString("base64") });
+  } catch (e) {
+    throw new Error(`Não foi possível ler a NF: ${e instanceof Error ? e.message : "PDF inválido"}. Envie o PDF da DANFE gerado pelo sistema emissor (não digitalizado).`);
+  }
+  const { nf } = previa;
+  if (soDigitos(nf.emit_cnpj) !== u.empresa_cnpj) throw new Error(`Esta NF foi emitida pelo CNPJ ${nf.emit_cnpj}, diferente do CNPJ da sua empresa.`);
+  const [ja] = await sql`select numero, status from notas where chave = ${nf.chave} and status <> 'arquivada' limit 1`;
+  if (ja) throw new Error(`A NF ${ja.numero} já está registrada no Depósito (já foi recebida).`);
+  const [outro] = await sql`select codigo, status from agendamentos where chave = ${nf.chave} and status in ('rascunho', 'solicitado', 'ajustes', 'confirmado')`;
+  if (outro) throw new Error(`Já existe um agendamento para esta NF (código ${outro.codigo}). Abra-o na lista de agendamentos.`);
+  const [emp] = await sql`select nome from empresas where cnpj = ${u.empresa_cnpj}`;
+  const [contato] = await sql`select email, telefone from usuarios where id = ${u.id}`;
+  let id = 0;
+  for (let t = 0; t < 5 && !id; t++) {
+    try {
+      const [a] = await sql`insert into agendamentos (codigo, empresa_cnpj, empresa_nome, criado_por, chave, numero_nf, serie, valor, data_emissao, oc, dados, itens,
+                                                       contato_nome, contato_email, contato_telefone)
+        values (${novoCodigo()}, ${u.empresa_cnpj}, ${emp?.nome ?? nf.emit_nome}, ${u.id}, ${nf.chave}, ${nf.numero}, ${nf.serie || null}, ${nf.valor},
+                ${nf.data_emissao}, ${nf.oc || null}, ${sql.json(nf.dados as never)}, ${sql.json(nf.itens as never)},
+                ${u.nome}, ${contato?.email ?? null}, ${contato?.telefone ?? null})
+        returning id`;
+      id = a.id;
+    } catch (e) {
+      if (!(e instanceof Error && /agendamentos_codigo/.test(e.message))) throw e;
+    }
+  }
+  await evento(sql, id, u, `Rascunho criado a partir da NF ${nf.numero} (lida do PDF)`);
+  await guardarArquivo(u, id, "nf", nome, bytes);
+  return id;
+}
+
+export type DadosAgendamento = {
+  oc?: string; processo?: string; primeira_entrega?: boolean; laudo_emissao?: string; volumes?: number | null; peso_kg?: number | null;
+  veiculo?: string; contato_nome?: string; contato_email?: string; contato_telefone?: string; obs?: string; data?: string; janela_id?: number;
+};
+
+const texto = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max) || null;
+
+/** O fornecedor envia (ou troca) o laudo ou as etiquetas. */
+export async function enviarArquivoAgendamento(u: Usuario, id: number, tipo: TipoArquivo, nome: string, bytes: Uint8Array) {
+  const [a] = await sql`select status, empresa_cnpj from agendamentos where id = ${id}`;
+  if (!a || (u.papel === "empresa" && a.empresa_cnpj !== u.empresa_cnpj)) throw new Error("Agendamento não encontrado.");
+  if (!(await podeAnalisarAgendamento(u)) && u.papel !== "empresa") throw new Error("Seu perfil não envia arquivos de agendamento.");
+  if (!["rascunho", "solicitado", "ajustes", "confirmado"].includes(a.status)) throw new Error("Este agendamento já foi encerrado.");
+  if (tipo === "nf") throw new Error("Para trocar a NF, cancele este agendamento e crie outro com o PDF correto.");
+  await guardarArquivo(u, id, tipo, nome, bytes);
+  // o fornecedor trocou um arquivo depois de confirmado: volta para conferência
+  if (u.papel === "empresa" && (a.status === "confirmado" || a.status === "ajustes")) {
+    await sql`update agendamentos set status = 'solicitado', atualizado_em = now() where id = ${id}`;
+    await evento(sql, id, u, "Arquivo substituído pelo fornecedor: o agendamento volta para a conferência");
+  }
+}
+
+/** Passo 2 (e correções): o fornecedor completa os dados, escolhe a janela e envia para a conferência. */
+export async function enviarAgendamento(u: Usuario, id: number, d: DadosAgendamento) {
+  const [a] = await sql<Agendamento[]>`select ${COLS} from agendamentos a where a.id = ${id}`;
+  if (!a || u.papel !== "empresa" || a.empresa_cnpj !== u.empresa_cnpj) throw new Error("Agendamento não encontrado.");
+  if (!["rascunho", "solicitado", "ajustes", "confirmado"].includes(a.status)) throw new Error("Este agendamento já foi encerrado.");
+  const cfg = await configAgendamento();
+  const arqs = await sql`select tipo from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null`;
+  const tem = (t: TipoArquivo) => arqs.some((x) => x.tipo === t);
+  const faltam = (["nf", "laudo", "etiquetas"] as TipoArquivo[]).filter((t) => !tem(t)).map((t) => NOME_ARQUIVO[t]);
+  if (faltam.length) throw new Error(`Envie antes: ${faltam.join(", ")}.`);
+  const oc = texto(d.oc, 60);
+  if (!oc) throw new Error("Informe o número da Ordem de Compra (OC).");
+  const processo = texto(d.processo, 60);
+  if (!processo) throw new Error("Informe o número do processo (consta na OC, página 1, canto superior direito).");
+  if (!d.laudo_emissao || !/^\d{4}-\d{2}-\d{2}$/.test(d.laudo_emissao)) throw new Error("Informe a data de emissão do laudo laboratorial.");
+  const hoje = await hojeSP();
+  if (d.laudo_emissao > hoje) throw new Error("A data de emissão do laudo não pode ser no futuro.");
+  const limite = new Date(`${hoje}T12:00:00Z`); limite.setUTCMonth(limite.getUTCMonth() - cfg.laudoMeses);
+  if (d.laudo_emissao < limite.toISOString().slice(0, 10))
+    throw new Error(`O laudo laboratorial foi emitido há mais de ${cfg.laudoMeses} meses. Materiais com laudo fora do prazo são recusados: providencie um laudo novo.`);
+  const email = texto(d.contato_email, 120);
+  if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Informe um e-mail de contato válido.");
+  // remarcação de um confirmado na mesma janela não muda nada; mudar a janela volta para a conferência
+  const mesmaJanela = a.status === "confirmado" && a.data === d.data && a.janela_id === Number(d.janela_id);
+  const j = await conferirVaga(String(d.data), Number(d.janela_id), id, false);
+  const novoStatus = mesmaJanela ? "confirmado" : "solicitado";
+  await sql.begin(async (tx) => {
+    await tx`update agendamentos set oc = ${oc}, processo = ${processo}, primeira_entrega = ${!!d.primeira_entrega}, laudo_emissao = ${d.laudo_emissao!},
+               volumes = ${d.volumes && d.volumes > 0 ? Math.round(d.volumes) : null}, peso_kg = ${d.peso_kg && d.peso_kg > 0 ? d.peso_kg : null},
+               veiculo = ${texto(d.veiculo, 120)}, contato_nome = ${texto(d.contato_nome, 120)}, contato_email = ${email}, contato_telefone = ${texto(d.contato_telefone, 40)},
+               obs = ${texto(d.obs, 1000)}, data = ${d.data!}::date, janela_id = ${j.id}, inicio = ${j.inicio}::time, fim = ${j.fim}::time,
+               status = ${novoStatus}, atualizado_em = now() where id = ${id}`;
+    const quando = `${d.data!.split("-").reverse().join("/")}, ${j.inicio}–${j.fim}`;
+    await evento(tx as never, id, u, a.status === "rascunho" ? `Agendamento solicitado para ${quando}` : novoStatus === "confirmado" ? "Dados da entrega atualizados" : `Agendamento reenviado para conferência: ${quando}`);
+  });
+}
+
+export async function cancelarAgendamento(u: Usuario, id: number, motivo: string) {
+  const [a] = await sql`select status, empresa_cnpj from agendamentos where id = ${id}`;
+  if (!a) throw new Error("Agendamento não encontrado.");
+  const interno = await podeAnalisarAgendamento(u);
+  if (!interno && (u.papel !== "empresa" || a.empresa_cnpj !== u.empresa_cnpj)) throw new Error("Agendamento não encontrado.");
+  if (!["rascunho", "solicitado", "ajustes", "confirmado"].includes(a.status)) throw new Error("Este agendamento já foi encerrado.");
+  await sql`update agendamentos set status = 'cancelado', motivo = ${texto(motivo, 500)}, atualizado_em = now() where id = ${id}`;
+  await evento(sql, id, u, `Agendamento cancelado${motivo.trim() ? `: ${motivo.trim()}` : ""}`);
+}
+
+/** Conferência prévia do Depósito: confirma a data (pode trocar a janela), pede ajustes ou recusa. */
+export async function analisarAgendamento(u: Usuario, id: number, d: {
+  decisao: "confirmar" | "ajustes" | "recusar"; nf_ok: boolean; laudo_ok: boolean; etiquetas_ok: boolean; motivo?: string; data?: string; janela_id?: number;
+}) {
+  if (!(await podeAnalisarAgendamento(u))) throw new Error("Seu perfil não confere agendamentos.");
+  const [a] = await sql<Agendamento[]>`select ${COLS} from agendamentos a where a.id = ${id}`;
+  if (!a) throw new Error("Agendamento não encontrado.");
+  if (!["solicitado", "ajustes", "confirmado"].includes(a.status)) throw new Error("Este agendamento não está aguardando conferência.");
+  const motivo = texto(d.motivo, 1000);
+  const marcas = sql`nf_ok = ${d.nf_ok}, laudo_ok = ${d.laudo_ok}, etiquetas_ok = ${d.etiquetas_ok}, analisado_em = now(), analisado_por = ${u.nome}, atualizado_em = now()`;
+  if (d.decisao === "confirmar") {
+    if (!d.nf_ok || !d.laudo_ok || !d.etiquetas_ok) throw new Error("Para confirmar, marque a NF, o laudo e as etiquetas como conferidos. Se algo estiver errado, peça ajustes.");
+    const data = d.data || a.data || "";
+    const j = await conferirVaga(data, Number(d.janela_id || a.janela_id), id, true);
+    await sql`update agendamentos set status = 'confirmado', data = ${data}::date, janela_id = ${j.id}, inicio = ${j.inicio}::time, fim = ${j.fim}::time, motivo = ${motivo}, ${marcas} where id = ${id}`;
+    await evento(sql, id, u, `Agendamento confirmado para ${data.split("-").reverse().join("/")}, ${j.inicio}–${j.fim}${motivo ? `. ${motivo}` : ""}`);
+  } else {
+    if (!motivo) throw new Error(d.decisao === "ajustes" ? "Descreva o que o fornecedor precisa corrigir." : "Informe o motivo da recusa.");
+    const status = d.decisao === "ajustes" ? "ajustes" : "recusado";
+    await sql`update agendamentos set status = ${status}, motivo = ${motivo}, ${marcas} where id = ${id}`;
+    await evento(sql, id, u, `${d.decisao === "ajustes" ? "Ajustes pedidos" : "Agendamento recusado"}: ${motivo}`);
+  }
+}
+
+/** No dia: o Pré-Recebimento confirma a chegada. A NF é cadastrada (Pré Recebimento) e recebe a NF, o laudo e as etiquetas. */
+export async function registrarChegada(u: Usuario, id: number) {
+  if (!(await podeReceberAgendamento(u))) throw new Error("Seu perfil não confirma a chegada de entregas.");
+  const [a] = await sql<Agendamento[]>`select ${COLS} from agendamentos a where a.id = ${id}`;
+  if (!a) throw new Error("Agendamento não encontrado.");
+  if (a.status !== "confirmado") throw new Error(`Entrega ${a.codigo}: só entregas confirmadas podem ser recebidas (situação: ${NOME_STATUS_AG[a.status]}).`);
+  const arqs = await sql<{ id: number; tipo: TipoArquivo; nome: string }[]>`select id, tipo, nome from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null`;
+  const bytesDe = async (t: TipoArquivo) => { const f = arqs.find((x) => x.tipo === t); const r = f ? await arquivoDoAgendamento(u, f.id) : null; return f && r ? { nome: f.nome, bytes: r.bytes } : null; };
+  const nfArq = await bytesDe("nf");
+  if (!nfArq) throw new Error(`Entrega ${a.codigo}: o PDF da NF não está no agendamento.`);
+  const r = await cadastrarPorDocumento(u, { tipo: "pdf", conteudo: Buffer.from(nfArq.bytes).toString("base64") }, {
+    oc: a.oc ?? undefined, autorizado: true,
+    obs: `Entrega agendada (código ${a.codigo}) recebida no Pré-Recebimento. Processo: ${a.processo ?? "—"}${a.primeira_entrega ? " · primeira entrega da OC" : ""}${a.volumes ? ` · ${a.volumes} volume(s)` : ""}.`,
+  });
+  const tipos = await sql<{ id: number; nome: string }[]>`select id, nome from tipos_documento where ativo`;
+  const tipoId = (re: RegExp) => tipos.find((t) => re.test(t.nome))?.id ?? 0;
+  const anexos: [TipoArquivo, number][] = [["nf", tipoId(new RegExp(`^${TIPO_NF.replace(/[()]/g, "\\$&")}$`))], ["laudo", tipoId(/laudos? do fornecedor/i)], ["etiquetas", tipoId(/etiquetas/i)]];
+  const avisos: string[] = [];
+  for (const [t, tid] of anexos) {
+    const arq = await bytesDe(t);
+    if (!arq || !tid) continue;
+    try {
+      await enviarDocumento(u, r.id, tid, new File([Buffer.from(arq.bytes)], arq.nome, { type: "application/pdf" }), { semAssinatura: true });
+    } catch (e) {
+      avisos.push(`${NOME_ARQUIVO[t]}: ${e instanceof Error ? e.message : "não anexado"}`);
+    }
+  }
+  await sql`update agendamentos set status = 'recebido', nota_id = ${r.id}, recebido_em = now(), recebido_por = ${u.nome}, atualizado_em = now() where id = ${id}`;
+  await evento(sql, id, u, `Chegada confirmada: NF ${a.numero_nf} cadastrada no Pré-Recebimento${r.anexado ? " (a NF já estava cadastrada: os dados foram anexados)" : ""}`);
+  return { notaId: r.id, numero: a.numero_nf, avisos };
+}
+
+export async function marcarNaoCompareceu(u: Usuario, id: number) {
+  if (!(await podeReceberAgendamento(u))) throw new Error("Seu perfil não registra a chegada de entregas.");
+  const [a] = await sql`update agendamentos set status = 'nao_compareceu', atualizado_em = now() where id = ${id} and status = 'confirmado' returning codigo`;
+  if (!a) throw new Error("Só entregas confirmadas podem ser marcadas como não comparecidas.");
+  await evento(sql, id, u, "Fornecedor não compareceu na data agendada");
+}
+
+// ------------------------------------------------------------------ configuração (administrador)
+
+export async function salvarJanelas(u: Usuario, linhas: { id?: number; dia_semana: number; inicio: string; fim: string; capacidade: number; ativo: boolean }[]) {
+  if (u.papel !== "admin") throw new Error("Só o administrador geral configura o calendário.");
+  for (const l of linhas) {
+    if (!(l.dia_semana >= 0 && l.dia_semana <= 6) || !/^\d{2}:\d{2}$/.test(l.inicio) || !/^\d{2}:\d{2}$/.test(l.fim) || l.fim <= l.inicio) throw new Error("Confira os horários: o fim precisa ser depois do início.");
+    if (!(l.capacidade >= 0 && l.capacidade <= 50)) throw new Error("Capacidade inválida (0 a 50 entregas por janela).");
+  }
+  await sql.begin(async (tx) => {
+    for (const l of linhas) {
+      if (l.id) await tx`update agendamento_janelas set dia_semana = ${l.dia_semana}, inicio = ${l.inicio}::time, fim = ${l.fim}::time, capacidade = ${l.capacidade}, ativo = ${l.ativo} where id = ${l.id}`;
+      else await tx`insert into agendamento_janelas (dia_semana, inicio, fim, capacidade, ativo) values (${l.dia_semana}, ${l.inicio}::time, ${l.fim}::time, ${l.capacidade}, ${l.ativo})`;
+    }
+  });
+}
+
+export async function salvarConfigAgendamento(u: Usuario, c: ConfigAgendamento) {
+  if (u.papel !== "admin") throw new Error("Só o administrador geral configura o agendamento.");
+  const pares: [string, number][] = [["agendamento_antecedencia_dias", c.antecedencia], ["agendamento_horizonte_dias", c.horizonte], ["agendamento_laudo_meses", c.laudoMeses]];
+  for (const [k, v] of pares) {
+    if (!(Number.isInteger(v) && v >= 0 && v <= 365)) throw new Error("Valores inválidos.");
+    await sql`insert into config (chave, valor) values (${k}, ${String(v)}) on conflict (chave) do update set valor = excluded.valor`;
+  }
+}
+
+export async function bloquearDia(u: Usuario, data: string, motivo: string) {
+  if (u.papel !== "admin" && !(await podeAnalisarAgendamento(u))) throw new Error("Seu perfil não bloqueia dias.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || !motivo.trim()) throw new Error("Informe a data e o motivo (ex.: feriado, inventário).");
+  await sql`insert into agendamento_bloqueios (data, motivo) values (${data}::date, ${motivo.trim().slice(0, 200)}) on conflict (data) do update set motivo = excluded.motivo`;
+}
+export async function desbloquearDia(u: Usuario, data: string) {
+  if (u.papel !== "admin" && !(await podeAnalisarAgendamento(u))) throw new Error("Seu perfil não altera bloqueios.");
+  await sql`delete from agendamento_bloqueios where data = ${data}::date`;
+}
+
+/** Rascunhos abandonados (mais de 15 dias) são descartados. */
+export async function limparRascunhos() {
+  await sql`update agendamentos set status = 'cancelado', motivo = 'Rascunho não enviado em 15 dias', atualizado_em = now()
+            where status = 'rascunho' and atualizado_em < now() - interval '15 days'`;
+}

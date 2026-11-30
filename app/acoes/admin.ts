@@ -152,6 +152,7 @@ export async function acaoSalvarUsuario(_: Estado, f: FormData): Promise<Estado>
       const dados = {
         login, nome, papel, empresa_cnpj: cnpjEmpresa, ativo, gerencia_usuarios: gerencia,
         pode_cadastrar: papel === "interno" && marcado(f, "pode_cadastrar"),
+        analisa_agendamento: papel === "interno" && marcado(f, "analisa_agendamento"),
         trata_reprovadas: papel === "interno" && reprovadas,
         vice_diretor: vice,
       };

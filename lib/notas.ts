@@ -223,8 +223,9 @@ export async function analisarDocumento(doc: Documento): Promise<PreviaXml> {
 }
 
 /** Cadastra a NF a partir do XML ou do PDF; se a chave já existir sem esses dados, apenas os anexa à NF existente. */
-export async function cadastrarPorDocumento(u: Usuario, doc: Documento, op: { oc?: string; sobMedida?: boolean; obs?: string; tipoNf?: TipoNF }) {
-  if (!podeCadastrar(u)) throw new Error("Seu perfil não permite cadastrar NF.");
+export async function cadastrarPorDocumento(u: Usuario, doc: Documento, op: { oc?: string; sobMedida?: boolean; obs?: string; tipoNf?: TipoNF; autorizado?: boolean }) {
+  // autorizado: chegada de entrega agendada, confirmada pelo Pré-Recebimento (a permissão é conferida no agendamento)
+  if (!op.autorizado && !podeCadastrar(u)) throw new Error("Seu perfil não permite cadastrar NF.");
   const { nf, existente, bloqueio, tipo: tipoLido, motivo: motivoLido, origem } = await analisarDocumento(doc);
   // o tipo identificado pelo CFOP pode ser corrigido por quem cadastra
   const tipoNf: TipoNF = op.tipoNf === "servico" || op.tipoNf === "material" ? op.tipoNf : tipoLido;
