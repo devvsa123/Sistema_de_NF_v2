@@ -9,6 +9,7 @@ import { SeloAgendamento } from "@/components/SeloAgendamento";
 import { FormAcao } from "@/components/FormAcao";
 import { EnviarPdfAgendamento } from "@/components/EnviarPdfAgendamento";
 import { AnaliseAgendamento, ChegadaAgendamento } from "@/components/AgendamentoAcoes";
+import { MensagemAgendamento } from "@/components/MensagemAgendamento";
 import { acaoCancelarAgendamento, acaoEnviarAgendamento } from "@/app/acoes/agendamento";
 import { cnpj, dataHora, moeda, numero } from "@/lib/format";
 
@@ -37,6 +38,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
   const editavel = fornecedor && aberto;
   const arquivo = (t: TipoArquivo) => a.arquivos.find((f) => f.tipo === t);
   const itens = a.itens ?? [];
+  const mensagens = a.eventos.filter((e) => e.mensagem).reverse(); // da mais antiga para a mais nova
   const hoje = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
   // janelas: o fornecedor escolhe entre as vagas; o Depósito vê todas as janelas (pode encaixar acima da capacidade)
@@ -103,7 +105,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
           <Item rotulo="Volumes">{a.volumes}</Item>
           <Item rotulo="Peso (kg)">{a.peso_kg ? numero(Number(a.peso_kg), 1) : null}</Item>
           <Item rotulo="Veículo">{a.veiculo}</Item>
-          <Item rotulo="Contato">{[a.contato_nome, a.contato_email, a.contato_telefone].filter(Boolean).join(" · ")}</Item>
+          <Item rotulo="Contato">{[a.contato_nome, a.contato_email].filter(Boolean).join(" · ")}</Item>
         </dl>
         {a.chave && <p className="mt-3 break-all font-mono text-xs text-slate-400">Chave: {a.chave}</p>}
         {a.obs && <p className="mt-2 text-sm text-slate-600"><strong>Observações:</strong> {a.obs}</p>}
@@ -181,7 +183,6 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
               <label className="block md:col-span-2"><span className="rotulo">Veículo / transportadora</span><input name="veiculo" defaultValue={a.veiculo ?? ""} maxLength={120} className="campo" placeholder="ex.: caminhão baú, placa ABC1D23, Transportadora X" /></label>
               <label className="block"><span className="rotulo">Nome para contato</span><input name="contato_nome" defaultValue={a.contato_nome ?? ""} maxLength={120} className="campo" /></label>
               <label className="block"><span className="rotulo">E-mail para contato *</span><input name="contato_email" type="email" defaultValue={a.contato_email ?? ""} required maxLength={120} className="campo" /></label>
-              <label className="block"><span className="rotulo">Telefone</span><input name="contato_telefone" type="tel" defaultValue={a.contato_telefone ?? ""} maxLength={40} className="campo" /></label>
               <label className="block md:col-span-4"><span className="rotulo">Observações</span><input name="obs" defaultValue={a.obs ?? ""} maxLength={1000} className="campo" placeholder="ex.: entrega parcial da OC; material paletizado" /></label>
             </div>
             <fieldset>
@@ -236,10 +237,32 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
         </details>
       )}
 
+      {/* conversa: o fornecedor e o Depósito tratam tudo por aqui, registrado */}
+      <div className="cartao p-5" id="conversa">
+        <h2 className="text-[15px] font-semibold text-slate-900">Conversa com {fornecedor ? "o Depósito" : "o fornecedor"}</h2>
+        <p className="mt-0.5 text-xs text-slate-500">Dúvidas, ajustes e avisos sobre esta entrega são tratados por aqui: tudo fica registrado no agendamento.</p>
+        {mensagens.length > 0 && (
+          <ul className="mt-3 space-y-2">
+            {mensagens.map((m) => {
+              const minha = m.fornecedor === fornecedor;
+              return (
+                <li key={m.id} className={`flex ${minha ? "justify-end" : "justify-start"}`}>
+                  <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${minha ? "rounded-br-sm bg-marinha text-white" : m.fornecedor ? "rounded-bl-sm bg-amber-50 text-slate-800 ring-1 ring-amber-200" : "rounded-bl-sm bg-slate-100 text-slate-800"}`}>
+                    <p className="whitespace-pre-wrap">{m.texto}</p>
+                    <p className={`mt-1 text-[11px] ${minha ? "text-white/70" : "text-slate-500"}`}>{m.usuario_nome} · {dataHora(m.criado_em)}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {(fornecedor || u.papel === "admin" || u.papel === "interno") && <div className="mt-3"><MensagemAgendamento id={a.id} fornecedor={fornecedor} /></div>}
+      </div>
+
       <div className="cartao p-5">
         <h2 className="text-[15px] font-semibold text-slate-900">Histórico</h2>
         <ol className="mt-3 space-y-2 border-l-2 border-slate-200 pl-4">
-          {a.eventos.map((e) => (
+          {a.eventos.filter((e) => !e.mensagem).map((e) => (
             <li key={e.id} className="text-sm">
               <p className="text-slate-800">{e.texto}</p>
               <p className="text-xs text-slate-400">{dataHora(e.criado_em)} · {e.usuario_nome}{e.fornecedor ? " (fornecedor)" : ""}</p>

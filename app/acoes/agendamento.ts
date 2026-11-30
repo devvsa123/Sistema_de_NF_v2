@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { exigirUsuario, type Usuario } from "@/lib/auth";
 import { guardarParte, montarEnvio, TAMANHO_MAX } from "@/lib/documentos";
 import {
-  analisarAgendamento, bloquearDia, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, iniciarAgendamento,
+  analisarAgendamento, bloquearDia, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, enviarMensagem, iniciarAgendamento,
   marcarNaoCompareceu, registrarChegada, salvarConfigAgendamento, salvarJanelas, type TipoArquivo,
 } from "@/lib/agendamento";
 import type { Estado } from "@/components/FormAcao";
@@ -71,7 +71,7 @@ export async function acaoEnviarAgendamento(_: Estado, f: FormData): Promise<Est
     await enviarAgendamento(u, id, {
       oc: campo(f, "oc"), processo: campo(f, "processo"), primeira_entrega: f.get("primeira_entrega") === "sim", laudo_emissao: campo(f, "laudo_emissao"),
       volumes: num(campo(f, "volumes")), peso_kg: num(campo(f, "peso_kg")), veiculo: campo(f, "veiculo"),
-      contato_nome: campo(f, "contato_nome"), contato_email: campo(f, "contato_email"), contato_telefone: campo(f, "contato_telefone"), obs: campo(f, "obs"),
+      contato_nome: campo(f, "contato_nome"), contato_email: campo(f, "contato_email"), obs: campo(f, "obs"),
       data, janela_id: Number(janela),
     });
   } catch (e) {
@@ -79,6 +79,18 @@ export async function acaoEnviarAgendamento(_: Estado, f: FormData): Promise<Est
   }
   revalidatePath("/agendamentos");
   redirect(`/agendamentos/${id}?enviado=1`);
+}
+
+export async function acaoMensagemAgendamento(_: Estado, f: FormData): Promise<Estado> {
+  try {
+    const u = await exigirUsuario();
+    await enviarMensagem(u, Number(f.get("id")), campo(f, "mensagem"));
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+  revalidatePath("/agendamentos");
+  revalidatePath(`/agendamentos/${f.get("id")}`);
+  return { ok: "Mensagem enviada." };
 }
 
 export async function acaoCancelarAgendamento(_: Estado, f: FormData): Promise<Estado> {

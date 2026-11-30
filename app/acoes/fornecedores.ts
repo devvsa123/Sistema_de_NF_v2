@@ -14,7 +14,7 @@ export async function acaoSolicitarCadastro(_: Estado, f: FormData): Promise<Est
   try {
     await solicitarCadastro({
       cnpj: campo(f, "cnpj"), razao_social: campo(f, "razao_social"), responsavel: campo(f, "responsavel"),
-      email: campo(f, "email"), telefone: campo(f, "telefone"), senha: campo(f, "senha"), confirmar: campo(f, "confirmar"),
+      email: campo(f, "email"), senha: campo(f, "senha"), confirmar: campo(f, "confirmar"),
     });
   } catch (e) {
     return { erro: msg(e) };

@@ -22,7 +22,7 @@ export async function SolicitacoesCadastro({ u }: { u: Usuario }) {
             <li key={s.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
               <div className="min-w-0 text-sm">
                 <p><strong className="text-slate-900">{s.razao_social}</strong> <span className="text-slate-500">· CNPJ {cnpj(s.cnpj)}</span></p>
-                <p className="text-slate-600">{s.responsavel} · {s.email} · {s.telefone}</p>
+                <p className="text-slate-600">{s.responsavel} · {s.email}</p>
                 <p className="text-xs text-slate-400">Pedido em {dataHora(s.criado_em)}{s.empresa_existente ? ` · empresa já conhecida no sistema como “${s.empresa_existente}”` : " · empresa ainda sem NF no sistema"}</p>
               </div>
               <div className="flex flex-wrap items-start gap-2">

@@ -38,6 +38,7 @@ export default async function Agendamentos({ searchParams }: PageProps<"/agendam
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Indicador titulo="Aguardando conferência" valor={pend.analisar} cor={pend.analisar ? "text-amber-600" : "text-emerald-600"} />
           <Indicador titulo="Chegadas previstas até hoje" valor={pend.chegadas} />
+          <Indicador titulo="Mensagens de fornecedores sem resposta" valor={pend.responder} cor={pend.responder ? "text-amber-600" : "text-emerald-600"} />
         </div>
       )}
 
@@ -70,6 +71,12 @@ export default async function Agendamentos({ searchParams }: PageProps<"/agendam
                   <td>
                     <SeloAgendamento status={a.status} />
                     {(a.status === "ajustes" || a.status === "recusado") && a.motivo && <span className="mt-1 block max-w-64 whitespace-normal text-xs text-orange-800">{a.motivo}</span>}
+                    {/* conversa: destaca quando a última mensagem é do outro lado (aguardando resposta) */}
+                    {!!a.mensagens && (
+                      <Link href={`/agendamentos/${a.id}#conversa`} className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold ${a.ultima_do_fornecedor === !fornecedor ? "bg-amber-400 text-slate-900" : "bg-slate-100 text-slate-600"}`}>
+                        💬 {a.mensagens}{a.ultima_do_fornecedor === !fornecedor ? (fornecedor ? " · nova mensagem do Depósito" : " · aguardando resposta") : ""}
+                      </Link>
+                    )}
                   </td>
                   <td className="whitespace-nowrap text-xs text-slate-500">{dataHora(a.atualizado_em)}</td>
                 </tr>

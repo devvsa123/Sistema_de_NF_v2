@@ -20,15 +20,12 @@ export default async function CadastroFornecedor() {
         <label className="block"><span className="rotulo">CNPJ da empresa *</span><input name="cnpj" className="campo" inputMode="numeric" required placeholder="00.000.000/0000-00" autoComplete="username" /></label>
         <label className="block"><span className="rotulo">Razão social *</span><input name="razao_social" className="campo" required maxLength={200} autoComplete="organization" /></label>
         <label className="block"><span className="rotulo">Nome do responsável *</span><input name="responsavel" className="campo" required maxLength={120} autoComplete="name" /></label>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block"><span className="rotulo">E-mail *</span><input name="email" type="email" className="campo" required maxLength={120} autoComplete="email" /></label>
-          <label className="block"><span className="rotulo">Telefone *</span><input name="telefone" type="tel" className="campo" required maxLength={40} autoComplete="tel" /></label>
-        </div>
+        <label className="block"><span className="rotulo">E-mail *</span><input name="email" type="email" className="campo" required maxLength={120} autoComplete="email" /></label>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block"><span className="rotulo">Senha *</span><input name="senha" type="password" className="campo" required minLength={8} autoComplete="new-password" /></label>
           <label className="block"><span className="rotulo">Confirme a senha *</span><input name="confirmar" type="password" className="campo" required minLength={8} autoComplete="new-password" /></label>
         </div>
-        <p className="text-xs text-slate-500">A senha precisa ter pelo menos 8 caracteres.</p>
+        <p className="text-xs text-slate-500">A senha precisa ter pelo menos 8 caracteres. O contato com o Depósito é feito pelo próprio sistema (mensagens no agendamento).</p>
         {/* campo-isca: fica escondido para pessoas */}
         <input name="site" tabIndex={-1} autoComplete="off" aria-hidden className="hidden" />
       </FormAcao>

@@ -15,6 +15,7 @@ import { PacoteFinal } from "@/components/PacoteFinal";
 import { PrioridadesNota } from "@/components/Prioridades";
 import { prioridadesDaNota } from "@/lib/prioridades";
 import { previsaoDaNota } from "@/lib/previsao";
+import { sql } from "@/lib/db";
 import { AmostragemPericia } from "@/components/AmostragemPericia";
 import { exigePacoteFinal } from "@/lib/pacote";
 import { AssinarToken } from "@/components/AssinarToken";
@@ -57,6 +58,10 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
   const perito = podeEmitirLaudo(u, etapas);
   // posição na fila (PEPS) e previsão de saída do setor e de finalização do trâmite
   const previsao = interno && !mapa ? await previsaoDaNota(nota.id) : null;
+  // entrega agendada pelo fornecedor (código, conversa e documentos da conferência prévia)
+  const [agendada] = await sql<{ id: number; codigo: string; mensagens: number }[]>`
+    select a.id, a.codigo, (select count(*)::int from agendamento_eventos m where m.agendamento_id = a.id and m.mensagem) as mensagens
+    from agendamentos a where a.nota_id = ${nota.id} order by a.id desc limit 1`;
   const recebedor = !mapa && podeEmitirRecebimento(u, etapas, nota);
   const minuta = !mapa && podeMinutaTav(u, etapas, nota);
 
@@ -167,6 +172,12 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
           </div>
         )}
         {nota.chave && <p className="mt-3 break-all font-mono text-xs text-slate-400">Chave: {nota.chave}</p>}
+        {agendada && (
+          <p className="mt-2 text-sm text-slate-600">
+            📦 Entrega agendada · código <Link href={`/agendamentos/${agendada.id}`} className="font-mono font-semibold text-marinha hover:underline">{agendada.codigo}</Link>
+            {" · "}<Link href={`/agendamentos/${agendada.id}#conversa`} className="text-marinha hover:underline">conversa com {u.papel === "empresa" ? "o Depósito" : "o fornecedor"}{agendada.mensagens ? ` (${agendada.mensagens})` : ""}</Link>
+          </p>
+        )}
         {interno && nota.obs_oc && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><strong>Observações da OC:</strong> {nota.obs_oc}</p>}
       </div>
 

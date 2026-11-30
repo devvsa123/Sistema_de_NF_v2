@@ -26,14 +26,13 @@ export type Solicitacao = {
   motivo: string | null; criado_em: Date; decidido_em: Date | null; decidido_por: string | null; empresa_existente: string | null;
 };
 
-export async function solicitarCadastro(d: { cnpj: string; razao_social: string; responsavel: string; email: string; telefone: string; senha: string; confirmar: string }) {
+export async function solicitarCadastro(d: { cnpj: string; razao_social: string; responsavel: string; email: string; senha: string; confirmar: string }) {
   const cnpj = soDigitos(d.cnpj);
   if (!cnpjValido(cnpj)) throw new Error("CNPJ inválido. Confira os 14 dígitos.");
   const razao = d.razao_social.trim().slice(0, 200), responsavel = d.responsavel.trim().slice(0, 120);
-  const email = d.email.trim().toLowerCase().slice(0, 120), telefone = d.telefone.trim().slice(0, 40);
+  const email = d.email.trim().toLowerCase().slice(0, 120);
   if (!razao || !responsavel) throw new Error("Informe a razão social e o nome do responsável.");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Informe um e-mail válido.");
-  if (!telefone) throw new Error("Informe um telefone para contato.");
   const erroSenha = validarSenhaNova(d.senha, d.confirmar);
   if (erroSenha) throw new Error(erroSenha);
   const [usuario] = await sql`select ativo from usuarios where login = ${cnpj}`;
@@ -42,8 +41,8 @@ export async function solicitarCadastro(d: { cnpj: string; razao_social: string;
   if (pendente) throw new Error("Já existe uma solicitação de acesso para este CNPJ aguardando aprovação.");
   const [{ n }] = await sql`select count(*)::int as n from solicitacoes_cadastro where criado_em > now() - interval '1 hour'`;
   if (n > 30) throw new Error("Muitas solicitações no momento. Tente de novo mais tarde.");
-  await sql`insert into solicitacoes_cadastro (cnpj, razao_social, responsavel, email, telefone, senha_hash)
-            values (${cnpj}, ${razao}, ${responsavel}, ${email}, ${telefone}, ${await hashSenha(d.senha)})`;
+  await sql`insert into solicitacoes_cadastro (cnpj, razao_social, responsavel, email, senha_hash)
+            values (${cnpj}, ${razao}, ${responsavel}, ${email}, ${await hashSenha(d.senha)})`;
 }
 
 /** Para o login: o CNPJ tem uma solicitação aguardando aprovação (ou recusada)? */
@@ -73,8 +72,8 @@ export async function aprovarSolicitacao(u: Usuario, id: number) {
     const [existe] = await tx`select id from usuarios where login = ${s.cnpj}`;
     if (existe) throw new Error("Este CNPJ já tem um usuário. Recuse a solicitação ou edite o usuário existente.");
     await tx`insert into empresas (cnpj, nome) values (${s.cnpj}, ${s.razao_social}) on conflict (cnpj) do nothing`;
-    const [novo] = await tx`insert into usuarios (login, nome, papel, empresa_cnpj, senha_hash, email, telefone, deve_trocar_senha)
-                            values (${s.cnpj}, ${s.razao_social}, 'empresa', ${s.cnpj}, ${s.senha_hash}, ${s.email}, ${s.telefone}, false) returning id`;
+    const [novo] = await tx`insert into usuarios (login, nome, papel, empresa_cnpj, senha_hash, email, deve_trocar_senha)
+                            values (${s.cnpj}, ${s.razao_social}, 'empresa', ${s.cnpj}, ${s.senha_hash}, ${s.email}, false) returning id`;
     await tx`update solicitacoes_cadastro set status = 'aprovada', decidido_em = now(), decidido_por = ${u.nome}, usuario_id = ${novo.id}, senha_hash = '' where id = ${id}`;
   });
 }
