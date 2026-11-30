@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { acaoArquivoAgendamento, acaoIniciarAgendamento, acaoParteAgendamento } from "@/app/acoes/agendamento";
+import { mensagemDeErro, PAGINA_DESATUALIZADA } from "@/lib/erro-tela";
 
 const PARTE = 3 * 1024 * 1024;
 const MAXIMO = 25 * 1024 * 1024;
@@ -47,7 +48,7 @@ export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda }: { id?: 
       setArquivo(null); setChave((c) => c + 1);
       router.refresh();
     } catch (er) {
-      setErro(er instanceof Error ? er.message : "A conexão caiu durante o envio. Tente de novo.");
+      setErro(mensagemDeErro(er));
     } finally {
       setProgresso("");
     }
@@ -64,7 +65,12 @@ export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda }: { id?: 
         <button className="botao h-9 text-sm" disabled={!arquivo || !!progresso}>{progresso ? "Aguarde…" : botao}</button>
         {progresso && <span className="text-xs text-slate-600">{progresso}</span>}
       </div>
-      {erro && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
+      {erro && (
+        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+          {erro}
+          {erro === PAGINA_DESATUALIZADA && <button type="button" className="ml-2 font-semibold underline" onClick={() => window.location.reload()}>Recarregar a página</button>}
+        </p>
+      )}
     </form>
   );
 }

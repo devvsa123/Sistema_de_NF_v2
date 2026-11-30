@@ -251,7 +251,7 @@ export async function iniciarAgendamento(u: Usuario, nome: string, bytes: Uint8A
   try {
     previa = await analisarDocumento({ tipo: "pdf", conteudo: Buffer.from(bytes).toString("base64") });
   } catch (e) {
-    throw new Error(`Não foi possível ler a NF: ${e instanceof Error ? e.message : "PDF inválido"}. Envie o PDF da DANFE gerado pelo sistema emissor (não digitalizado).`);
+    throw new Error(`Não foi possível ler a NF: ${(e instanceof Error ? e.message : "PDF inválido").replace(/\.+$/, "")}. Envie o PDF da DANFE gerado pelo sistema emissor (não digitalizado).`);
   }
   const { nf } = previa;
   if (soDigitos(nf.emit_cnpj) !== u.empresa_cnpj) throw new Error(`Esta NF foi emitida pelo CNPJ ${nf.emit_cnpj}, diferente do CNPJ da sua empresa.`);

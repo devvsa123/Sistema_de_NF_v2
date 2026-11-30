@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { acaoConcluirEnvio, acaoEnviarParte } from "@/app/acoes/documentos";
+import { mensagemDeErro } from "@/lib/erro-tela";
 
 type Tipo = { id: number; nome: string; exige: boolean; pendente: boolean };
 
@@ -45,8 +46,8 @@ export function EnviarDocumento({ id, tipos }: { id: number; tipos: Tipo[] }) {
         try {
           const r = await acaoEnviarParte(f);
           if (r.erro) falhou = r.erro;
-        } catch {
-          falhou = "a conexão caiu durante o envio. Tente de novo.";
+        } catch (e) {
+          falhou = mensagemDeErro(e, "a conexão caiu durante o envio. Tente de novo.");
         }
       }
       if (falhou) { falhas.push(`${a.name}: ${falhou}`); continue; }
@@ -54,8 +55,8 @@ export function EnviarDocumento({ id, tipos }: { id: number; tipos: Tipo[] }) {
       try {
         const r = await acaoConcluirEnvio({ envio, nota: id, tipo: Number(tipo) || 0, nome: a.name, mime: a.type, total, tamanho: a.size });
         if (r.erro) falhas.push(r.erro); else if (r.ok) feitos.push(r.ok);
-      } catch {
-        falhas.push(`${a.name}: não foi possível concluir o envio. Tente de novo.`);
+      } catch (e) {
+        falhas.push(`${a.name}: ${mensagemDeErro(e, "não foi possível concluir o envio. Tente de novo.")}`);
       }
     }
     setEnviando(false); setProgresso(""); setOk(feitos); setErros(falhas);
