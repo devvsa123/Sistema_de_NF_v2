@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ehInterno, exigirUsuario } from "@/lib/auth";
 import { etapasAtivas, prazoReprovada } from "@/lib/fluxo";
-import { buscarNotas, listarEmpresas, POR_PAGINA, type Filtros } from "@/lib/notas";
+import { buscarNotas, listarEmpresas, ORDENS, POR_PAGINA, type Filtros } from "@/lib/notas";
 import { cnpj, data, dias, linkNota, moeda } from "@/lib/format";
 import { Farol, Selo, Vazio, Cabecalho } from "@/components/ui";
 import { AbasBusca } from "@/components/AbasBusca";
@@ -83,15 +83,12 @@ export default async function Notas({ searchParams }: PageProps<"/notas">) {
             <input name="tmax" type="number" min={0} step={1} defaultValue={f.tmax} className="campo" />
           </label>
         )}
-        {interno && (
-          <label>
-            <span className="rotulo">Ordenar por</span>
-            <select name="ordem" defaultValue={f.ordem ?? ""} className="campo">
-              <option value="">Chegada (mais recentes primeiro)</option>
-              <option value="tempo">Maior tempo total primeiro</option>
-            </select>
-          </label>
-        )}
+        <label>
+          <span className="rotulo">Ordenar por</span>
+          <select name="ordem" defaultValue={f.ordem ?? ""} className="campo">
+            {ORDENS.filter((o) => interno || !o.interno).map((o) => <option key={o.valor} value={o.valor}>{o.rotulo}</option>)}
+          </select>
+        </label>
         <label>
           <span className="rotulo">Dados da NF-e</span>
           <select name="xml" defaultValue={f.xml ?? ""} className="campo">

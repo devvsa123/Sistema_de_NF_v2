@@ -81,12 +81,43 @@ function condicoes(u: Usuario, f: Filtros, prazoReprov: number) {
   return c.reduce((a, b) => sql`${a} and ${b}`);
 }
 
+/** Ordenação da pesquisa (o desempate é sempre a chegada mais recente). */
+export const ORDENS: { valor: string; rotulo: string; interno?: boolean }[] = [
+  { valor: "", rotulo: "Recebimento (mais recentes primeiro)" },
+  { valor: "recebida_asc", rotulo: "Recebimento (mais antigas primeiro)" },
+  { valor: "conclusao", rotulo: "Conclusão (mais recentes primeiro)" },
+  { valor: "conclusao_asc", rotulo: "Conclusão (mais antigas primeiro)" },
+  { valor: "empresa", rotulo: "Empresa (A a Z)", interno: true },
+  { valor: "tempo", rotulo: "Maior tempo total primeiro", interno: true },
+  { valor: "tempo_asc", rotulo: "Menor tempo total primeiro", interno: true },
+  { valor: "valor", rotulo: "Maior valor primeiro" },
+  { valor: "numero", rotulo: "Número da NF" },
+];
+
+function ordenacao(u: Usuario, ordem?: string) {
+  const o = ORDENS.find((x) => x.valor === (ordem ?? ""));
+  if (!o || (o.interno && !ehInterno(u))) return sql``;
+  const tempo = sql`coalesce(n.concluida_em, now()) - n.recebida_em`;
+  switch (o.valor) {
+    case "recebida_asc": return sql`n.recebida_em asc, n.id asc,`;
+    // NF ainda em trâmite (sem data de conclusão) ficam no fim
+    case "conclusao": return sql`n.concluida_em desc nulls last,`;
+    case "conclusao_asc": return sql`n.concluida_em asc nulls last,`;
+    case "empresa": return sql`lower(n.emit_nome) asc,`;
+    case "tempo": return sql`${tempo} desc,`;
+    case "tempo_asc": return sql`${tempo} asc,`;
+    case "valor": return sql`n.valor desc,`;
+    case "numero": return sql`length(regexp_replace(n.numero, '[^0-9]', '', 'g')), n.numero,`;
+    default: return sql``;
+  }
+}
+
 export async function buscarNotas(u: Usuario, f: Filtros, prazoReprov: number, todas = false) {
   const onde = condicoes(u, f, prazoReprov);
   const pagina = Math.max(1, Number(f.pagina) || 1);
   const [linhas, [tot]] = await Promise.all([
     sql<NotaLista[]>`select ${COLUNAS}, null as ultima_obs from notas n left join etapas e on e.id = n.etapa_id
-        where ${onde} order by ${f.ordem === "tempo" && ehInterno(u) ? sql`coalesce(n.concluida_em, now()) - n.recebida_em desc,` : sql``} n.recebida_em desc, n.id desc
+        where ${onde} order by ${ordenacao(u, f.ordem)} n.recebida_em desc, n.id desc
         ${todas ? sql`limit 5000` : sql`limit ${POR_PAGINA} offset ${(pagina - 1) * POR_PAGINA}`}`,
     sql`select count(*)::int as total, coalesce(sum(n.valor), 0) as valor from notas n left join etapas e on e.id = n.etapa_id where ${onde}`,
   ]);
