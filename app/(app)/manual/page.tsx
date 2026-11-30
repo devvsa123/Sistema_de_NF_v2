@@ -325,6 +325,7 @@ export default async function Manual() {
         <p>Em <Ir href="/notas">{u.papel === "empresa" ? "Minhas notas" : "Notas fiscais"}</Ir>, a pesquisa livre aceita número da NF, chave de acesso, {u.papel === "empresa" ? "" : "empresa, CNPJ, "}OC e empenho. Combine com situação, período de recebimento e faixa de valor.</p>
         <Lista>
           {u.papel !== "empresa" && <li><B>Somente fora do prazo</B> mostra as NF atrasadas em qualquer etapa.</li>}
+          {u.papel !== "empresa" && <li><B>Tempo total acima de / até (dias)</B> filtra pelo tempo desde a chegada ao depósito (até hoje, ou até a conclusão da NF): por exemplo, acima de 40 com a situação “Em trâmite” mostra as NF paradas há mais de 40 dias. Em <B>Ordenar por</B>, escolha “Maior tempo total primeiro”. A planilha (CSV) sai com os mesmos filtros.</li>}
           <li><B>Exportar planilha (CSV)</B> baixa o resultado para abrir no Excel.</li>
           <li>Clique no número da NF para ver a página completa.</li>
         </Lista>

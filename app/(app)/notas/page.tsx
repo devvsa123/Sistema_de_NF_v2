@@ -71,6 +71,27 @@ export default async function Notas({ searchParams }: PageProps<"/notas">) {
           <span className="rotulo">Valor máximo</span>
           <input name="vmax" defaultValue={f.vmax} className="campo" inputMode="decimal" />
         </label>
+        {interno && (
+          <label>
+            <span className="rotulo">Tempo total acima de (dias)</span>
+            <input name="tmin" type="number" min={0} step={1} defaultValue={f.tmin} className="campo" placeholder="ex.: 40" title="NF com mais dias desde a chegada ao depósito (até hoje, ou até a conclusão)" />
+          </label>
+        )}
+        {interno && (
+          <label>
+            <span className="rotulo">Tempo total até (dias)</span>
+            <input name="tmax" type="number" min={0} step={1} defaultValue={f.tmax} className="campo" />
+          </label>
+        )}
+        {interno && (
+          <label>
+            <span className="rotulo">Ordenar por</span>
+            <select name="ordem" defaultValue={f.ordem ?? ""} className="campo">
+              <option value="">Chegada (mais recentes primeiro)</option>
+              <option value="tempo">Maior tempo total primeiro</option>
+            </select>
+          </label>
+        )}
         <label>
           <span className="rotulo">Dados da NF-e</span>
           <select name="xml" defaultValue={f.xml ?? ""} className="campo">

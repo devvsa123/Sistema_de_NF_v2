@@ -38,6 +38,7 @@ const ULTIMA_OBS = sql`(select ev.texto from eventos ev where ev.nota_id = n.id 
 export type Filtros = {
   q?: string; situacao?: string; cnpj?: string; de?: string; ate?: string; vmin?: string; vmax?: string;
   atrasadas?: string; xml?: string; pagina?: string; categoria?: string;
+  tmin?: string; tmax?: string; ordem?: string; // tempo total em dias (da chegada ao depósito até hoje ou até a conclusão)
 };
 
 /** NF ou Mapa de devolução (devolução de material dos CAM, com trâmite separado). */
@@ -70,6 +71,11 @@ function condicoes(u: Usuario, f: Filtros, prazoReprov: number) {
   if (f.atrasadas === "1")
     c.push(sql`((n.status = 'em_tramite' and now() - n.etapa_desde > make_interval(days => e.prazo_dias))
              or (n.status = 'reprovada' and now() - n.etapa_desde > make_interval(days => ${prazoReprov})))`);
+  // tempo total: da chegada ao depósito até hoje (ou até a conclusão), em dias — só para os usuários internos
+  const TEMPO = sql`extract(epoch from (coalesce(n.concluida_em, now()) - n.recebida_em)) / 86400`;
+  const tmin = ehInterno(u) ? numValido(f.tmin) : null, tmax = ehInterno(u) ? numValido(f.tmax) : null;
+  if (tmin !== null) c.push(sql`${TEMPO} >= ${tmin}`);
+  if (tmax !== null) c.push(sql`${TEMPO} <= ${tmax}`);
   if (f.xml === "sim") c.push(sql`n.fonte is not null`);
   if (f.xml === "nao") c.push(sql`n.fonte is null`);
   return c.reduce((a, b) => sql`${a} and ${b}`);
@@ -80,7 +86,7 @@ export async function buscarNotas(u: Usuario, f: Filtros, prazoReprov: number, t
   const pagina = Math.max(1, Number(f.pagina) || 1);
   const [linhas, [tot]] = await Promise.all([
     sql<NotaLista[]>`select ${COLUNAS}, null as ultima_obs from notas n left join etapas e on e.id = n.etapa_id
-        where ${onde} order by n.recebida_em desc, n.id desc
+        where ${onde} order by ${f.ordem === "tempo" && ehInterno(u) ? sql`coalesce(n.concluida_em, now()) - n.recebida_em desc,` : sql``} n.recebida_em desc, n.id desc
         ${todas ? sql`limit 5000` : sql`limit ${POR_PAGINA} offset ${(pagina - 1) * POR_PAGINA}`}`,
     sql`select count(*)::int as total, coalesce(sum(n.valor), 0) as valor from notas n left join etapas e on e.id = n.etapa_id where ${onde}`,
   ]);
