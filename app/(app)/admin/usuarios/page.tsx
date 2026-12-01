@@ -26,7 +26,7 @@ export default async function Usuarios({ searchParams }: PageProps<"/admin/usuar
   const linhas: LinhaUsuario[] = usuarios.map((u) => ({
     id: u.id, nome: u.nome, login: u.login, loginFmt: login(u.login), papel: u.papel, papelNome: PAPEL[u.papel], setores: u.setores,
     gestor: u.gerencia_usuarios && u.papel !== "admin",
-    permissoes: u.papel === "interno" ? [u.vice_diretor && "Vice-Diretor", u.setores.join(", "), u.pode_cadastrar && "Cadastra NF", u.analisa_agendamento && "Analisa agendamentos"].filter(Boolean).join(" · ")
+    permissoes: u.papel === "interno" ? [u.vice_diretor && "Vice-Diretor", u.setores.join(", "), u.pode_cadastrar && "Cadastra NF", u.analisa_agendamento && "Atende fornecedores"].filter(Boolean).join(" · ")
       : u.papel === "empresa" ? "Somente as NF do próprio CNPJ" : u.papel === "admin" ? "Acesso total" : "Consulta todas as NF e relatórios",
     ativo: u.ativo, situacao: u.ativo ? (u.deve_trocar_senha ? "Ativo · troca de senha pendente" : "Ativo") : "Inativo",
     editavel: geral || (u.papel !== "admin" && !u.gerencia_usuarios),

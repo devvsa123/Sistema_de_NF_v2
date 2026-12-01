@@ -23,6 +23,7 @@ export type Etapa = {
 export type Acao = "avancar" | "retornar" | "reprovar" | "retirar" | "reabrir" | "arrecadar" | "armazenar";
 
 export const NOME_STATUS_FINAL: Record<string, string> = {
+  aguardando_entrega: "Aguardando entrega",
   finalizada: "Finalizada",
   reprovada: "Reprovada",
   retirada: "Retirada pelo fornecedor",

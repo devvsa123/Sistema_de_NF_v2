@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { Icone } from "./Icone";
 
-export type ItemMenu = { href: string; rotulo: string; icone: string };
+export type ItemMenu = { href: string; rotulo: string; icone: string; contador?: number };
 export type GrupoMenu = { titulo: string; itens: ItemMenu[] };
 
 /** Barra lateral do sistema (vira gaveta em telas pequenas). */
@@ -62,7 +62,8 @@ export function Lateral({ grupos, usuario, rodape }: { grupos: GrupoMenu[]; usua
                       >
                         <span className={`${ativo ? "text-sky-300" : "text-slate-500 group-hover:text-slate-300"}`}><Icone nome={i.icone} /></span>
                         {i.rotulo}
-                        {ativo && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-sky-300" />}
+                        {!!i.contador && <span className="ml-auto rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white">{i.contador}</span>}
+                        {ativo && !i.contador && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-sky-300" />}
                       </Link>
                     </li>
                   );

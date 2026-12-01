@@ -68,7 +68,7 @@ export default async function EditarUsuario({ params }: PageProps<"/admin/usuari
           </div>
           <div className="grid gap-1.5 border-t border-slate-200 pt-2 text-sm sm:grid-cols-2">
             <label className="flex items-center gap-2"><input type="checkbox" name="pode_cadastrar" defaultChecked={u?.pode_cadastrar} /> Cadastra NF (envio de XML)</label>
-            <label className="flex items-center gap-2"><input type="checkbox" name="analisa_agendamento" defaultChecked={u?.analisa_agendamento} /> Analisa e confirma agendamentos de entrega</label>
+            <label className="flex items-center gap-2"><input type="checkbox" name="analisa_agendamento" defaultChecked={u?.analisa_agendamento} /> Atende fornecedores (confere agendamentos e responde as conversas)</label>
           </div>
           <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-sm">
             <input type="checkbox" name="vice_diretor" defaultChecked={u?.vice_diretor} className="mt-1" />

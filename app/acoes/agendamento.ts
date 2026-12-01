@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { exigirUsuario, type Usuario } from "@/lib/auth";
 import { guardarParte, montarEnvio, TAMANHO_MAX } from "@/lib/documentos";
 import {
-  analisarAgendamento, bloquearDia, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, enviarMensagem, iniciarAgendamento,
+  analisarAgendamento, bloquearDia, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, enviarMensagem, iniciarAgendamento, mensagensDoAgendamento, type MensagemChat,
   marcarNaoCompareceu, registrarChegada, salvarConfigAgendamento, salvarJanelas, type TipoArquivo,
 } from "@/lib/agendamento";
 import type { Estado } from "@/components/FormAcao";
@@ -68,12 +68,7 @@ export async function acaoEnviarAgendamento(_: Estado, f: FormData): Promise<Est
   try {
     const u = await usuarioDoAgendamento();
     const [data, janela] = campo(f, "janela").split("|");
-    await enviarAgendamento(u, id, {
-      oc: campo(f, "oc"), processo: campo(f, "processo"), primeira_entrega: f.get("primeira_entrega") === "sim", laudo_emissao: campo(f, "laudo_emissao"),
-      volumes: num(campo(f, "volumes")), peso_kg: num(campo(f, "peso_kg")), veiculo: campo(f, "veiculo"),
-      contato_nome: campo(f, "contato_nome"), contato_email: campo(f, "contato_email"), obs: campo(f, "obs"),
-      data, janela_id: Number(janela),
-    });
+    await enviarAgendamento(u, id, { oc: campo(f, "oc"), laudo_emissao: campo(f, "laudo_emissao"), volumes: num(campo(f, "volumes")), data, janela_id: Number(janela) });
   } catch (e) {
     return { erro: msg(e) };
   }
@@ -186,4 +181,21 @@ export async function acaoDesbloquearDia(_: Estado, f: FormData): Promise<Estado
   revalidatePath("/admin/agendamento");
   revalidatePath("/agendamentos/calendario");
   return { ok: "Bloqueio removido." };
+}
+
+/** Chat do agendamento: mensagens atuais (a tela consulta de tempos em tempos). */
+export async function acaoConversa(id: number): Promise<{ mensagens: MensagemChat[] }> {
+  const u = await exigirUsuario();
+  return { mensagens: (await mensagensDoAgendamento(u, Number(id))) ?? [] };
+}
+
+export async function acaoEnviarMensagemChat(id: number, texto: string): Promise<{ erro?: string; mensagens?: MensagemChat[] }> {
+  try {
+    const u = await exigirUsuario();
+    await enviarMensagem(u, Number(id), String(texto ?? ""));
+    revalidatePath("/agendamentos");
+    return { mensagens: (await mensagensDoAgendamento(u, Number(id))) ?? [] };
+  } catch (e) {
+    return { erro: msg(e) };
+  }
 }

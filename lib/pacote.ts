@@ -142,12 +142,17 @@ export async function historicoDaNota(u: Usuario, notaId: number) {
                                n.sob_medida, n.id_pa, n.recebida_em, n.status, n.obs_oc, n.itens, case when n.status = 'em_tramite' then e.nome end as etapa
                         from notas n left join etapas e on e.id = n.etapa_id where n.id = ${notaId}`;
   if (!n) throw new Error("NF não encontrada.");
-  const [eventos, documentos] = await Promise.all([
+  const [eventosNF, eventosAg, documentos] = await Promise.all([
     sql<HistoricoNF["eventos"]>`select criado_em, tipo, de_nome, para_nome, usuario_nome, texto from eventos where nota_id = ${notaId} order by criado_em, id`,
+    // agendamento da entrega e a conversa do fornecedor com o Depósito também vão para o histórico da NF
+    sql<HistoricoNF["eventos"]>`select e.criado_em, case when e.mensagem then 'conversa' else 'agendamento' end as tipo, null as de_nome, null as para_nome,
+                                       e.usuario_nome || case when e.fornecedor then ' (fornecedor)' else '' end as usuario_nome, e.texto
+                                from agendamento_eventos e join agendamentos a on a.id = e.agendamento_id where a.nota_id = ${notaId}`,
     sql<{ tipo: string; nome_arquivo: string; enviado_por_nome: string | null; criado_em: Date; sha256: string; tamanho: number; removido_em: Date | null; motivo_remocao: string | null; assinaturas: Assinatura[] }[]>`
       select t.nome as tipo, d.nome_arquivo, d.enviado_por_nome, d.criado_em, d.sha256, d.tamanho, d.removido_em, d.motivo_remocao, d.assinaturas
       from documentos d join tipos_documento t on t.id = d.tipo_id where d.nota_id = ${notaId} order by d.removido_em nulls first, t.ordem, d.criado_em`,
   ]);
+  const eventos = [...eventosNF, ...eventosAg].sort((x, y) => new Date(x.criado_em).getTime() - new Date(y.criado_em).getTime());
   const h: HistoricoNF = {
     nota: { ...(n as unknown as HistoricoNF["nota"]) },
     itens: ((n.itens as ItemNF[] | null) ?? []).map((i) => ({ n: i.n, codigo: i.codigo, descricao: i.descricao, qtd: i.qtd, un: i.un, vTotal: i.vTotal, cfop: i.cfop })),

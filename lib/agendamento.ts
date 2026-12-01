@@ -2,7 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { sql } from "./db";
 import type { Usuario } from "./auth";
-import { etapasAtivas } from "./fluxo";
+import { etapasAtivas, registrarEvento } from "./fluxo";
 import { guardar, ler } from "./arquivos";
 import { sha256 } from "./assinatura";
 import { analisarDocumento, cadastrarPorDocumento } from "./notas";
@@ -58,13 +58,12 @@ export type EventoAg = { id: number; usuario_nome: string | null; fornecedor: bo
 
 // ------------------------------------------------------------------ permissões
 
-/** Confere e confirma agendamentos: administrador geral, quem tem a marca "Analisa agendamentos" e o Pré-Recebimento. */
+/**
+ * Atende os fornecedores (confere e confirma os agendamentos e responde as conversas): o administrador geral e quem tiver
+ * a marca "Atende fornecedores" no cadastro de usuário.
+ */
 export async function podeAnalisarAgendamento(u: Usuario) {
-  if (u.papel === "admin") return true;
-  if (u.papel !== "interno") return false;
-  if (u.analisa_agendamento) return true;
-  const pre = etapaPreRecebimento(await etapasAtivas());
-  return !!pre && u.etapas.includes(pre.id);
+  return u.papel === "admin" || (u.papel === "interno" && u.analisa_agendamento);
 }
 
 /** Confirma a chegada (cadastra a NF no Pré Recebimento): administrador, Pré-Recebimento e quem cadastra NF. */
@@ -354,45 +353,67 @@ export async function enviarAgendamento(u: Usuario, id: number, d: DadosAgendame
   const cfg = await configAgendamento();
   const arqs = await sql`select tipo from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null`;
   const tem = (t: TipoArquivo) => arqs.some((x) => x.tipo === t);
-  const faltam = (["nf", "laudo", "etiquetas"] as TipoArquivo[]).filter((t) => !tem(t)).map((t) => NOME_ARQUIVO[t]);
-  if (faltam.length) throw new Error(`Envie antes: ${faltam.join(", ")}.`);
-  const oc = texto(d.oc, 60);
-  if (!oc) throw new Error("Informe o número da Ordem de Compra (OC).");
-  const processo = texto(d.processo, 60);
-  if (!processo) throw new Error("Informe o número do processo (consta na OC, página 1, canto superior direito).");
+  const faltam = (["laudo", "etiquetas"] as TipoArquivo[]).filter((t) => !tem(t)).map((t) => NOME_ARQUIVO[t]);
+  if (faltam.length) throw new Error(`Falta enviar: ${faltam.join(" e ")}.`);
+  // OC: vem da própria NF; só é pedida quando a NF não traz
+  const oc = texto(d.oc, 60) ?? a.oc;
+  if (!oc) throw new Error("A NF não traz o número da Ordem de Compra (OC). Informe a OC.");
   if (!d.laudo_emissao || !/^\d{4}-\d{2}-\d{2}$/.test(d.laudo_emissao)) throw new Error("Informe a data de emissão do laudo laboratorial.");
   const hoje = await hojeSP();
   if (d.laudo_emissao > hoje) throw new Error("A data de emissão do laudo não pode ser no futuro.");
   const limite = new Date(`${hoje}T12:00:00Z`); limite.setUTCMonth(limite.getUTCMonth() - cfg.laudoMeses);
   if (d.laudo_emissao < limite.toISOString().slice(0, 10))
     throw new Error(`O laudo laboratorial foi emitido há mais de ${cfg.laudoMeses} meses. Materiais com laudo fora do prazo são recusados: providencie um laudo novo.`);
-  const email = texto(d.contato_email, 120);
-  if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Informe um e-mail de contato válido.");
   // remarcação de um confirmado na mesma janela não muda nada; mudar a janela volta para a conferência
   const mesmaJanela = a.status === "confirmado" && a.data === d.data && a.janela_id === Number(d.janela_id);
   const j = await conferirVaga(String(d.data), Number(d.janela_id), id, false);
   const novoStatus = mesmaJanela ? "confirmado" : "solicitado";
   await sql.begin(async (tx) => {
-    await tx`update agendamentos set oc = ${oc}, processo = ${processo}, primeira_entrega = ${!!d.primeira_entrega}, laudo_emissao = ${d.laudo_emissao!},
-               volumes = ${d.volumes && d.volumes > 0 ? Math.round(d.volumes) : null}, peso_kg = ${d.peso_kg && d.peso_kg > 0 ? d.peso_kg : null},
-               veiculo = ${texto(d.veiculo, 120)}, contato_nome = ${texto(d.contato_nome, 120)}, contato_email = ${email},
-               obs = ${texto(d.obs, 1000)}, data = ${d.data!}::date, janela_id = ${j.id}, inicio = ${j.inicio}::time, fim = ${j.fim}::time,
-               status = ${novoStatus}, atualizado_em = now() where id = ${id}`;
+    await tx`update agendamentos set oc = ${oc}, laudo_emissao = ${d.laudo_emissao!}, volumes = ${d.volumes && d.volumes > 0 ? Math.round(d.volumes) : null},
+               data = ${d.data!}::date, janela_id = ${j.id}, inicio = ${j.inicio}::time, fim = ${j.fim}::time, status = ${novoStatus}, atualizado_em = now() where id = ${id}`;
     const quando = `${d.data!.split("-").reverse().join("/")}, ${j.inicio}–${j.fim}`;
-    await evento(tx as never, id, u, a.status === "rascunho" ? `Agendamento solicitado para ${quando}` : novoStatus === "confirmado" ? "Dados da entrega atualizados" : `Agendamento reenviado para conferência: ${quando}`);
+    await evento(tx as never, id, u, a.status === "rascunho" ? `Agendamento enviado ao Depósito: entrega pedida para ${quando}` : novoStatus === "confirmado" ? "Dados da entrega atualizados" : `Agendamento reenviado para conferência: ${quando}`);
   });
+  await garantirNotaAguardando(u, id);
 }
 
 /**
- * Conversa no agendamento: o fornecedor e o Depósito tratam tudo pelo sistema (sem telefone), e fica registrado.
- * O fornecedor fala só nos agendamentos dele; do Depósito, os usuários internos e o administrador.
+ * A NF do agendamento aparece no sistema como "Aguardando entrega", com a previsão (a data do agendamento),
+ * desde que o fornecedor envia o agendamento. Mudou a data: a previsão acompanha.
  */
+async function garantirNotaAguardando(u: Usuario, id: number) {
+  const [a] = await sql<Agendamento[]>`select ${COLS} from agendamentos a where a.id = ${id}`;
+  if (!a?.data) return;
+  if (a.nota_id) {
+    await sql`update notas set previsao_entrega = ${a.data}::date, oc = coalesce(oc, ${a.oc}) where id = ${a.nota_id} and status = 'aguardando_entrega'`;
+    return;
+  }
+  const arqs = await sql<{ id: number; tipo: TipoArquivo }[]>`select id, tipo from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null and tipo in ('xml', 'nf')`;
+  const xmlArq = arqs.find((f) => f.tipo === "xml"), nfArq = arqs.find((f) => f.tipo === "nf");
+  const arq = xmlArq ?? nfArq;
+  if (!arq) return;
+  const bytes = (await arquivoDoAgendamento(u, arq.id))?.bytes;
+  if (!bytes) return;
+  const doc = xmlArq ? { tipo: "xml" as const, conteudo: Buffer.from(bytes).toString("utf8").replace(/^\uFEFF/, "") } : { tipo: "pdf" as const, conteudo: Buffer.from(bytes).toString("base64") };
+  const r = await cadastrarPorDocumento(u, doc, { oc: a.oc ?? undefined, autorizado: true, aguardandoEntrega: a.data,
+    obs: `NF registrada pelo agendamento de entrega (código ${a.codigo}), com entrega prevista para ${dataBR(a.data)}.` });
+  await sql`update agendamentos set nota_id = ${r.id} where id = ${id}`;
+}
+
+/** Agendamento encerrado sem entrega (cancelado, recusado, não compareceu): a NF que aguardava a entrega sai do sistema. */
+async function removerNotaAguardando(id: number) {
+  const [a] = await sql`select nota_id from agendamentos where id = ${id}`;
+  if (!a?.nota_id) return;
+  const [n] = await sql`delete from notas where id = ${a.nota_id} and status = 'aguardando_entrega' returning id`;
+  if (n) await sql`update agendamentos set nota_id = null where id = ${id}`;
+}
+
 export async function enviarMensagem(u: Usuario, id: number, mensagem: string) {
   const t = mensagem.trim().slice(0, 2000);
   if (!t) throw new Error("Escreva a mensagem.");
   const [a] = await sql`select empresa_cnpj, status from agendamentos where id = ${id}`;
   if (!a || (u.papel === "empresa" && a.empresa_cnpj !== u.empresa_cnpj)) throw new Error("Agendamento não encontrado.");
-  if (u.papel !== "empresa" && u.papel !== "admin" && u.papel !== "interno") throw new Error("Seu perfil só consulta os agendamentos.");
+  if (u.papel !== "empresa" && !(await podeAnalisarAgendamento(u))) throw new Error("Só quem atende os fornecedores responde as conversas (marca “Atende fornecedores” no cadastro de usuário).");
   await sql`insert into agendamento_eventos (agendamento_id, usuario_nome, fornecedor, texto, mensagem)
             values (${id}, ${u.papel === "empresa" ? u.nome : `${u.nome} (Depósito)`}, ${u.papel === "empresa"}, ${t}, true)`;
   await sql`update agendamentos set atualizado_em = now() where id = ${id}`;
@@ -406,6 +427,7 @@ export async function cancelarAgendamento(u: Usuario, id: number, motivo: string
   if (!["rascunho", "solicitado", "ajustes", "confirmado"].includes(a.status)) throw new Error("Este agendamento já foi encerrado.");
   await sql`update agendamentos set status = 'cancelado', motivo = ${texto(motivo, 500)}, atualizado_em = now() where id = ${id}`;
   await evento(sql, id, u, `Agendamento cancelado${motivo.trim() ? `: ${motivo.trim()}` : ""}`);
+  await removerNotaAguardando(id);
 }
 
 /** Conferência prévia do Depósito: confirma a data (pode trocar a janela), pede ajustes ou recusa. */
@@ -424,11 +446,13 @@ export async function analisarAgendamento(u: Usuario, id: number, d: {
     const j = await conferirVaga(data, Number(d.janela_id || a.janela_id), id, true);
     await sql`update agendamentos set status = 'confirmado', data = ${data}::date, janela_id = ${j.id}, inicio = ${j.inicio}::time, fim = ${j.fim}::time, motivo = ${motivo}, ${marcas} where id = ${id}`;
     await evento(sql, id, u, `Agendamento confirmado para ${data.split("-").reverse().join("/")}, ${j.inicio}–${j.fim}${motivo ? `. ${motivo}` : ""}`);
+    await garantirNotaAguardando(u, id);
   } else {
     if (!motivo) throw new Error(d.decisao === "ajustes" ? "Descreva o que o fornecedor precisa corrigir." : "Informe o motivo da recusa.");
     const status = d.decisao === "ajustes" ? "ajustes" : "recusado";
     await sql`update agendamentos set status = ${status}, motivo = ${motivo}, ${marcas} where id = ${id}`;
     await evento(sql, id, u, `${d.decisao === "ajustes" ? "Ajustes pedidos" : "Agendamento recusado"}: ${motivo}`);
+    if (status === "recusado") await removerNotaAguardando(id);
   }
 }
 
@@ -445,10 +469,21 @@ export async function registrarChegada(u: Usuario, id: number) {
   // com o XML autorizado, a NF é cadastrada pelo XML (dados completos e o XML guardado na NF)
   const xmlArq = await bytesDe("xml");
   const doc = xmlArq ? { tipo: "xml" as const, conteudo: Buffer.from(xmlArq.bytes).toString("utf8").replace(/^\uFEFF/, "") } : { tipo: "pdf" as const, conteudo: Buffer.from(nfArq.bytes).toString("base64") };
-  const r = await cadastrarPorDocumento(u, doc, {
-    oc: a.oc ?? undefined, autorizado: true,
-    obs: `Entrega agendada (código ${a.codigo}) recebida no Pré-Recebimento. Processo: ${a.processo ?? "—"}${a.primeira_entrega ? " · primeira entrega da OC" : ""}${a.volumes ? ` · ${a.volumes} volume(s)` : ""}.`,
-  });
+  const obsChegada = `Entrega agendada (código ${a.codigo}) recebida no Pré-Recebimento${a.volumes ? ` · ${a.volumes} volume(s)` : ""}.`;
+  let r: { id: number; anexado: boolean };
+  const [aguardando] = a.nota_id ? await sql`select id from notas where id = ${a.nota_id} and status = 'aguardando_entrega'` : [];
+  if (aguardando) {
+    // a NF já estava no sistema "Aguardando entrega": vai para a primeira etapa (Pré Recebimento), com a chegada de agora
+    const etapa = (await etapasAtivas())[0];
+    if (!etapa) throw new Error("Nenhuma etapa configurada no caminho da NF.");
+    await sql.begin(async (tx) => {
+      await tx`update notas set status = 'em_tramite', etapa_id = ${etapa.id}, etapa_desde = now(), recebida_em = now() where id = ${a.nota_id}`;
+      await registrarEvento(tx, { nota_id: a.nota_id!, tipo: "avanco", movimento: true, de_nome: "Aguardando entrega", para_etapa_id: etapa.id, para_status: "em_tramite", para_nome: etapa.nome, usuario: u, texto: obsChegada });
+    });
+    r = { id: a.nota_id!, anexado: false };
+  } else {
+    r = await cadastrarPorDocumento(u, doc, { oc: a.oc ?? undefined, autorizado: true, obs: obsChegada });
+  }
   const tipos = await sql<{ id: number; nome: string }[]>`select id, nome from tipos_documento where ativo`;
   const tipoId = (re: RegExp) => tipos.find((t) => re.test(t.nome))?.id ?? 0;
   const anexos: [TipoArquivo, number][] = [["nf", tipoId(new RegExp(`^${TIPO_NF.replace(/[()]/g, "\\$&")}$`))], ["laudo", tipoId(/laudos? do fornecedor/i)], ["etiquetas", tipoId(/etiquetas/i)]];
@@ -474,6 +509,7 @@ export async function marcarNaoCompareceu(u: Usuario, id: number) {
   const [a] = await sql`update agendamentos set status = 'nao_compareceu', atualizado_em = now() where id = ${id} and status = 'confirmado' returning codigo`;
   if (!a) throw new Error("Só entregas confirmadas podem ser marcadas como não comparecidas.");
   await evento(sql, id, u, "Fornecedor não compareceu na data agendada");
+  await removerNotaAguardando(id);
 }
 
 // ------------------------------------------------------------------ configuração (administrador)
@@ -515,4 +551,41 @@ export async function desbloquearDia(u: Usuario, data: string) {
 export async function limparRascunhos() {
   await sql`update agendamentos set status = 'cancelado', motivo = 'Rascunho não enviado em 15 dias', atualizado_em = now()
             where status = 'rascunho' and atualizado_em < now() - interval '15 days'`;
+}
+
+export type MensagemChat = { id: number; texto: string; autor: string; fornecedor: boolean; em: string };
+
+/** Mensagens da conversa do agendamento (da mais antiga para a mais nova); marca como lidas para quem abriu. */
+export async function mensagensDoAgendamento(u: Usuario, id: number): Promise<MensagemChat[] | null> {
+  const [a] = await sql`select empresa_cnpj from agendamentos where id = ${id}`;
+  if (!a || (u.papel === "empresa" && a.empresa_cnpj !== u.empresa_cnpj)) return null;
+  const ms = await sql<{ id: number; texto: string; usuario_nome: string | null; fornecedor: boolean; criado_em: Date }[]>`
+    select id, texto, usuario_nome, fornecedor, criado_em from agendamento_eventos where agendamento_id = ${id} and mensagem order by criado_em, id`;
+  const { marcarAgendamentoLido } = await import("./notificacoes");
+  await marcarAgendamentoLido(u, id);
+  return ms.map((m) => ({ id: m.id, texto: m.texto, autor: m.usuario_nome ?? "—", fornecedor: m.fornecedor, em: m.criado_em.toISOString() }));
+}
+
+export type Conversa = { id: number; codigo: string; empresa: string; numero_nf: string; status: StatusAgendamento; ultima: string; ultimaDoFornecedor: boolean; em: Date; mensagens: number; naoLidas: number };
+
+/** Caixa de entrada do atendimento: os agendamentos com conversa, da mais recente para a mais antiga. */
+export async function conversas(u: Usuario): Promise<Conversa[]> {
+  return sql<Conversa[]>`
+    select a.id, a.codigo, a.empresa_nome as empresa, a.numero_nf, a.status, m.texto as ultima, m.fornecedor as "ultimaDoFornecedor", m.criado_em as em,
+           (select count(*)::int from agendamento_eventos x where x.agendamento_id = a.id and x.mensagem) as mensagens,
+           (select count(*)::int from agendamento_eventos x left join agendamento_leituras l on l.agendamento_id = a.id and l.usuario_id = ${u.id}
+             where x.agendamento_id = a.id and x.mensagem and x.fornecedor and x.criado_em > coalesce(l.lido_em, '-infinity')) as "naoLidas"
+    from agendamentos a
+    join lateral (select texto, fornecedor, criado_em from agendamento_eventos e where e.agendamento_id = a.id and e.mensagem order by criado_em desc, id desc limit 1) m on true
+    where ${visivel(u)}
+    order by m.criado_em desc limit 200`;
+}
+
+/** Quantas conversas esperam resposta deste lado (a última mensagem é do outro lado). */
+export async function conversasAguardando(u: Usuario) {
+  const [r] = await sql`
+    select count(*)::int as n from agendamentos a
+    join lateral (select fornecedor from agendamento_eventos e where e.agendamento_id = a.id and e.mensagem order by criado_em desc, id desc limit 1) m on true
+    where ${visivel(u)} and m.fornecedor = ${u.papel !== "empresa"}`;
+  return (r?.n as number) ?? 0;
 }

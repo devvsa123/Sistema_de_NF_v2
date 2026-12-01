@@ -5,7 +5,7 @@ const TZ = "America/Sao_Paulo";
 export const TIPO_EVENTO: Record<string, string> = {
   cadastro: "Cadastro", avanco: "Avanço", retorno: "Devolução", reprovacao: "Reprovação", retirada: "Retirada", finalizacao: "Finalização",
   ajuste: "Ajuste do administrador", observacao: "Observação", laudo: "Parecer da Divisão Técnica", docs_recebimento: "Documentos do Recebimento", arrecadacao: "Arrecadação", armazenagem: "Armazenagem", xml: "Dados da NF-e",
-  id_pa: "ID de PA", ciente: "Ciente", documento: "Documentos", parecer: "Parecer", edicao: "Dados da NF alterados", estoque: "Itens × estoque", pacote: "Pacote final",
+  id_pa: "ID de PA", ciente: "Ciente", documento: "Documentos", parecer: "Parecer", edicao: "Dados da NF alterados", estoque: "Itens × estoque", pacote: "Pacote final", agendamento: "Agendamento da entrega", conversa: "Conversa com o fornecedor",
 };
 
 export const soDigitos = (v: unknown) => String(v ?? "").replace(/\D/g, "");
@@ -52,6 +52,7 @@ export function dias(v: number | string | null | undefined) {
 }
 
 export const STATUS_NOME: Record<string, string> = {
+  aguardando_entrega: "Aguardando entrega",
   em_tramite: "Em trâmite",
   reprovada: "Reprovada",
   finalizada: "Finalizada",
@@ -60,8 +61,9 @@ export const STATUS_NOME: Record<string, string> = {
 };
 
 /** Situação exibida: nome da etapa quando em trâmite, senão o status. */
-export function situacao(n: { status: string; etapa_nome?: string | null }, paraEmpresa = false) {
+export function situacao(n: { status: string; etapa_nome?: string | null; previsao_entrega?: string | null }, paraEmpresa = false) {
   if (n.status === "em_tramite") return n.etapa_nome || "Em trâmite";
+  if (n.status === "aguardando_entrega") return n.previsao_entrega ? `Aguardando entrega · ${n.previsao_entrega.split("-").reverse().join("/")}` : "Aguardando entrega";
   if (n.status === "finalizada" && paraEmpresa) return "Enviada para o COMRJ";
   return STATUS_NOME[n.status] ?? n.status;
 }

@@ -38,6 +38,7 @@ export default async function Notas({ searchParams }: PageProps<"/notas">) {
           <span className="rotulo">Situação</span>
           <select name="situacao" defaultValue={f.situacao ?? ""} className="campo">
             <option value="">Todas</option>
+            <option value="aguardando_entrega">Aguardando entrega (agendadas)</option>
             <option value="em_tramite">Em trâmite (todas as etapas)</option>
             {interno && etapas.map((e) => <option key={e.id} value={`etapa:${e.id}`}>• {e.nome}</option>)}
             <option value="finalizada">{interno ? "Finalizada" : "Enviada para o COMRJ"}</option>
@@ -141,7 +142,7 @@ export default async function Notas({ searchParams }: PageProps<"/notas">) {
                   <td className="whitespace-nowrap text-right tabular-nums">{moeda(n.valor)}</td>
                   <td className="whitespace-nowrap">{n.oc}</td>
                   <td><Selo nota={n} paraEmpresa={!interno} /></td>
-                  <td className="whitespace-nowrap">{data(n.recebida_em)}</td>
+                  <td className="whitespace-nowrap">{n.status === "aguardando_entrega" ? <span className="text-violet-700">—</span> : data(n.recebida_em)}</td>
                   <td className="whitespace-nowrap">
                     {!interno ? data(n.etapa_desde) : n.status === "em_tramite" || n.status === "reprovada" ? (
                       <span className="inline-flex items-center gap-2">

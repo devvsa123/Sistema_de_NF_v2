@@ -4,12 +4,16 @@ import { Lateral, type GrupoMenu } from "@/components/Nav";
 import { Icone } from "@/components/Icone";
 import { acaoSair } from "@/app/acoes/auth";
 import { Avisos } from "@/components/Avisos";
+import { conversasAguardando, podeAnalisarAgendamento } from "@/lib/agendamento";
 
 const PAPEL: Record<string, string> = { admin: "Administrador geral", interno: "Usuário interno", consulta: "Consulta", empresa: "Fornecedor" };
 
 export default async function LayoutApp({ children }: LayoutProps<"/">) {
   const u = await exigirUsuario();
   const operador = u.papel === "admin" || u.papel === "interno";
+  // atendimento aos fornecedores: conversas em que a última mensagem é do outro lado (esperando resposta)
+  const atende = await podeAnalisarAgendamento(u);
+  const aResponder = atende || u.papel === "empresa" ? await conversasAguardando(u) : 0;
   const grupos: GrupoMenu[] = [
     {
       titulo: "Operação",
@@ -18,6 +22,8 @@ export default async function LayoutApp({ children }: LayoutProps<"/">) {
         { href: "/notas", rotulo: u.papel === "empresa" ? "Minhas notas" : "Notas fiscais", icone: "notas" },
         ...(podeCadastrar(u) ? [{ href: "/notas/nova", rotulo: "Cadastrar NF", icone: "novo" }] : []),
         { href: "/agendamentos", rotulo: u.papel === "empresa" ? "Agendar entrega" : "Agendamentos", icone: "calendario" },
+        ...(atende ? [{ href: "/agendamentos/atendimento", rotulo: "Atendimento", icone: "mensagem", contador: aResponder }] : []),
+        ...(u.papel === "empresa" ? [{ href: "/agendamentos/atendimento", rotulo: "Conversas com o Depósito", icone: "mensagem", contador: aResponder }] : []),
       ],
     },
     ...(u.papel !== "empresa"

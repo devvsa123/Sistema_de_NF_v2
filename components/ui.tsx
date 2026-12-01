@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { farol, situacao } from "@/lib/format";
 
 const CORES_STATUS: Record<string, string> = {
+  aguardando_entrega: "bg-violet-50 text-violet-800 ring-violet-200",
   em_tramite: "bg-blue-50 text-blue-800 ring-blue-200",
   reprovada: "bg-red-50 text-red-700 ring-red-200",
   finalizada: "bg-emerald-50 text-emerald-700 ring-emerald-200",
@@ -10,7 +11,7 @@ const CORES_STATUS: Record<string, string> = {
   arquivada: "bg-slate-100 text-slate-600 ring-slate-200",
 };
 
-export function Selo({ nota, paraEmpresa = false }: { nota: { status: string; etapa_nome?: string | null }; paraEmpresa?: boolean }) {
+export function Selo({ nota, paraEmpresa = false }: { nota: { status: string; etapa_nome?: string | null; previsao_entrega?: string | null }; paraEmpresa?: boolean }) {
   return (
     <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${CORES_STATUS[nota.status] ?? ""}`}>
       <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" />

@@ -12,7 +12,7 @@ export type NotaLista = {
   id: number; chave: string | null; numero: string; serie: string | null; emit_cnpj: string; emit_nome: string; valor: string;
   oc: string | null; status: string; etapa_id: number | null; etapa_nome: string | null; prazo_dias: number | null;
   recebida_em: Date; concluida_em: Date | null; etapa_desde: Date; arrecadada_em: Date | null; armazenada_em: Date | null;
-  tem_xml: boolean; fonte: string | null; sob_medida: boolean; dias_etapa: number; dias_arrecadada: number | null; dias_total: number; ultima_obs: string | null; obs_oc: string | null; n_comentarios?: number; n_docs?: number; docs_faltando?: string | null; id_pa: string | null; exige_id_pa: boolean; indicacao_reprovacao: "pericia" | "tecnica" | null; tipo_nf: TipoNF; tipo_nf_motivo: string | null; parcial: boolean; parcial_motivo: string | null; categoria: Categoria;
+  tem_xml: boolean; fonte: string | null; sob_medida: boolean; dias_etapa: number; dias_arrecadada: number | null; dias_total: number; ultima_obs: string | null; obs_oc: string | null; n_comentarios?: number; n_docs?: number; docs_faltando?: string | null; id_pa: string | null; exige_id_pa: boolean; indicacao_reprovacao: "pericia" | "tecnica" | null; tipo_nf: TipoNF; tipo_nf_motivo: string | null; parcial: boolean; parcial_motivo: string | null; categoria: Categoria; previsao_entrega: string | null;
 };
 
 export type Nota = NotaLista & {
@@ -28,9 +28,10 @@ export function visivel(u: Usuario) {
 const COLUNAS = sql`
   n.id, n.chave, n.numero, n.serie, n.emit_cnpj, n.emit_nome, n.valor, n.oc, n.status, n.etapa_id, e.nome as etapa_nome,
   e.prazo_dias, n.recebida_em, n.concluida_em, n.etapa_desde, n.arrecadada_em, n.armazenada_em, n.tem_xml, n.fonte, n.sob_medida, n.obs_oc, n.id_pa, n.exige_id_pa, n.indicacao_reprovacao, n.tipo_nf, n.tipo_nf_motivo, n.parcial, n.parcial_motivo, n.categoria,
+  to_char(n.previsao_entrega, 'YYYY-MM-DD') as previsao_entrega,
   extract(epoch from (now() - n.etapa_desde)) / 86400 as dias_etapa,
   extract(epoch from (now() - n.arrecadada_em)) / 86400 as dias_arrecadada,
-  extract(epoch from (coalesce(n.concluida_em, now()) - n.recebida_em)) / 86400 as dias_total`;
+  case when n.status = 'aguardando_entrega' then 0 else extract(epoch from (coalesce(n.concluida_em, now()) - n.recebida_em)) / 86400 end as dias_total`;
 
 // último comentário de usuário (as mensagens automáticas do sistema ficam só no histórico)
 const ULTIMA_OBS = sql`(select ev.texto from eventos ev where ev.nota_id = n.id and ev.comentario order by ev.criado_em desc, ev.id desc limit 1) as ultima_obs`;
@@ -60,7 +61,7 @@ function condicoes(u: Usuario, f: Filtros, prazoReprov: number) {
   const s = f.situacao ?? "";
   if (s.startsWith("etapa:")) c.push(sql`n.status = 'em_tramite' and n.etapa_id = ${Number(s.slice(6)) || 0}`);
   else if (s === "concluidas") c.push(sql`n.status in ('finalizada','retirada','arquivada')`);
-  else if (["em_tramite", "reprovada", "finalizada", "retirada", "arquivada"].includes(s)) c.push(sql`n.status = ${s}`);
+  else if (["aguardando_entrega", "em_tramite", "reprovada", "finalizada", "retirada", "arquivada"].includes(s)) c.push(sql`n.status = ${s}`);
   if (f.cnpj && ehInterno(u)) c.push(sql`n.emit_cnpj = ${soDigitos(f.cnpj)}`);
   const de = dataValida(f.de), ate = dataValida(f.ate);
   if (de) c.push(sql`n.recebida_em >= (${de}::date)::timestamp at time zone 'America/Sao_Paulo'`);
@@ -223,7 +224,7 @@ export async function analisarDocumento(doc: Documento): Promise<PreviaXml> {
 }
 
 /** Cadastra a NF a partir do XML ou do PDF; se a chave já existir sem esses dados, apenas os anexa à NF existente. */
-export async function cadastrarPorDocumento(u: Usuario, doc: Documento, op: { oc?: string; sobMedida?: boolean; obs?: string; tipoNf?: TipoNF; autorizado?: boolean }) {
+export async function cadastrarPorDocumento(u: Usuario, doc: Documento, op: { oc?: string; sobMedida?: boolean; obs?: string; tipoNf?: TipoNF; autorizado?: boolean; aguardandoEntrega?: string }) {
   // autorizado: chegada de entrega agendada, confirmada pelo Pré-Recebimento (a permissão é conferida no agendamento)
   if (!op.autorizado && !podeCadastrar(u)) throw new Error("Seu perfil não permite cadastrar NF.");
   const { nf, existente, bloqueio, tipo: tipoLido, motivo: motivoLido, origem } = await analisarDocumento(doc);
@@ -249,16 +250,22 @@ export async function cadastrarPorDocumento(u: Usuario, doc: Documento, op: { oc
   }
 
   const etapa = await etapaInicial(!!op.sobMedida);
+  // entrega agendada pelo fornecedor: a NF entra como "Aguardando entrega" (com a previsão) e vai ao Pré Recebimento na chegada
+  const aguardando = op.aguardandoEntrega && /^\d{4}-\d{2}-\d{2}$/.test(op.aguardandoEntrega) ? op.aguardandoEntrega : null;
   const id = await sql.begin(async (tx) => {
     await garantirEmpresa(tx as never, nf.emit_cnpj, nf.emit_nome);
     const [n] = await tx`insert into notas (chave, numero, serie, emit_cnpj, emit_nome, valor, oc, empenho, data_emissao, natureza, sob_medida,
-                           status, etapa_id, tem_xml, fonte, dados, itens, busca, criado_por, tipo_nf, tipo_nf_motivo)
+                           status, etapa_id, previsao_entrega, tem_xml, fonte, dados, itens, busca, criado_por, tipo_nf, tipo_nf_motivo)
         values (${nf.chave}, ${nf.numero}, ${nf.serie}, ${nf.emit_cnpj}, ${nf.emit_nome}, ${nf.valor}, ${oc}, ${nf.empenho || null}, ${nf.data_emissao},
-                ${nf.natureza}, ${!!op.sobMedida}, 'em_tramite', ${etapa.id}, ${!!xml}, ${origem}, ${tx.json(nf.dados as never)}, ${tx.json(nf.itens as never)}, ${busca}, ${u.id},
+                ${nf.natureza}, ${!!op.sobMedida}, ${aguardando ? "aguardando_entrega" : "em_tramite"}, ${aguardando ? null : etapa.id}, ${aguardando},
+                ${!!xml}, ${origem}, ${tx.json(nf.dados as never)}, ${tx.json(nf.itens as never)}, ${busca}, ${u.id},
                 ${tipoNf}, ${motivo})
         returning id`;
     if (xml) await tx`insert into nota_xml (nota_id, xml, enviado_por) values (${n.id}, ${xml}, ${u.id})`;
-    await registrarEvento(tx, { nota_id: n.id, tipo: "cadastro", movimento: true, de_nome: "Cadastro", para_etapa_id: etapa.id, para_status: "em_tramite", para_nome: etapa.nome, usuario: u, texto: op.obs, comentario: true });
+    if (aguardando)
+      await registrarEvento(tx, { nota_id: n.id, tipo: "cadastro", movimento: true, de_nome: "Agendamento", para_status: "aguardando_entrega", para_nome: "Aguardando entrega", usuario: u, texto: op.obs });
+    else
+      await registrarEvento(tx, { nota_id: n.id, tipo: "cadastro", movimento: true, de_nome: "Cadastro", para_etapa_id: etapa.id, para_status: "em_tramite", para_nome: etapa.nome, usuario: u, texto: op.obs, comentario: true });
     return n.id as number;
   });
   return { id, numero: nf.numero, anexado: false, chave: nf.chave, origem };

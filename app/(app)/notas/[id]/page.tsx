@@ -172,10 +172,16 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
           </div>
         )}
         {nota.chave && <p className="mt-3 break-all font-mono text-xs text-slate-400">Chave: {nota.chave}</p>}
+        {nota.status === "aguardando_entrega" && (
+          <p className="mt-3 rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900 ring-1 ring-violet-200">
+            📦 <strong>Aguardando entrega</strong>{nota.previsao_entrega ? <> · previsão: <strong>{nota.previsao_entrega.split("-").reverse().join("/")}</strong></> : null}.
+            A NF entra no Pré Recebimento quando o Depósito confirmar a chegada.
+          </p>
+        )}
         {agendada && (
           <p className="mt-2 text-sm text-slate-600">
             📦 Entrega agendada · código <Link href={`/agendamentos/${agendada.id}`} className="font-mono font-semibold text-marinha hover:underline">{agendada.codigo}</Link>
-            {" · "}<Link href={`/agendamentos/${agendada.id}#conversa`} className="text-marinha hover:underline">conversa com {u.papel === "empresa" ? "o Depósito" : "o fornecedor"}{agendada.mensagens ? ` (${agendada.mensagens})` : ""}</Link>
+            {" · "}<Link href={`/agendamentos/${agendada.id}#conversa`} className="text-marinha hover:underline">💬 conversa com {u.papel === "empresa" ? "o Depósito" : "o fornecedor"}{agendada.mensagens ? ` (${agendada.mensagens})` : ""}</Link>
           </p>
         )}
         {interno && nota.obs_oc && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900"><strong>Observações da OC:</strong> {nota.obs_oc}</p>}
