@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { acaoConversa, acaoEnviarMensagemChat } from "@/app/acoes/agendamento";
 import type { MensagemChat } from "@/lib/agendamento";
 import { mensagemDeErro } from "@/lib/erro-tela";
@@ -21,6 +22,14 @@ export function ChatAgendamento({ id, inicial, souFornecedor, podeEscrever, titu
   const [erro, setErro] = useState("");
   const [pendente, iniciar] = useTransition();
   const fim = useRef<HTMLDivElement>(null);
+  const router = useRouter();
+  const vistas = useRef(inicial.length);
+
+  // ao abrir a conversa (e quando chega mensagem nova) ela é marcada como lida: atualiza o contador do menu e o sino
+  useEffect(() => { const t = setTimeout(() => router.refresh(), 800); return () => clearTimeout(t); }, [id, router]);
+  useEffect(() => {
+    if (msgs.length > vistas.current) { vistas.current = msgs.length; router.refresh(); }
+  }, [msgs.length, router]);
 
   useEffect(() => {
     const t = setInterval(async () => {

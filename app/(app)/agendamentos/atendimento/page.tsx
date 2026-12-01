@@ -23,7 +23,8 @@ export default async function Atendimento({ searchParams }: PageProps<"/agendame
   const sp = await searchParams;
   const pedido = Number(sp.id) || lista[0]?.id || 0;
   const [a, msgs] = pedido ? await Promise.all([obterAgendamento(u, pedido), mensagensDoAgendamento(u, pedido)]) : [null, null];
-  const esperando = (c: (typeof lista)[number]) => c.ultimaDoFornecedor === !fornecedor;
+  // fornecedor: destaque para resposta do Depósito ainda não vista; Depósito: conversa esperando resposta
+  const esperando = (c: (typeof lista)[number]) => (fornecedor ? c.naoLidas > 0 && c.id !== pedido : c.ultimaDoFornecedor);
 
   return (
     <div className="space-y-4">

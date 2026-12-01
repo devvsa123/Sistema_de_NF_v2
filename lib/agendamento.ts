@@ -576,7 +576,7 @@ export async function conversas(u: Usuario): Promise<Conversa[]> {
     select a.id, a.codigo, a.empresa_nome as empresa, a.numero_nf, a.status, m.texto as ultima, m.fornecedor as "ultimaDoFornecedor", m.criado_em as em,
            (select count(*)::int from agendamento_eventos x where x.agendamento_id = a.id and x.mensagem) as mensagens,
            (select count(*)::int from agendamento_eventos x left join agendamento_leituras l on l.agendamento_id = a.id and l.usuario_id = ${u.id}
-             where x.agendamento_id = a.id and x.mensagem and x.fornecedor and x.criado_em > coalesce(l.lido_em, '-infinity')) as "naoLidas"
+             where x.agendamento_id = a.id and x.mensagem and x.fornecedor = ${u.papel !== "empresa"} and x.criado_em > coalesce(l.lido_em, '-infinity')) as "naoLidas"
     from agendamentos a
     join lateral (select texto, fornecedor, criado_em from agendamento_eventos e where e.agendamento_id = a.id and e.mensagem order by criado_em desc, id desc limit 1) m on true
     where ${visivel(u)}
@@ -585,9 +585,19 @@ export async function conversas(u: Usuario): Promise<Conversa[]> {
 
 /** Quantas conversas esperam resposta deste lado (a última mensagem é do outro lado). */
 export async function conversasAguardando(u: Usuario) {
+  // fornecedor: conversas com mensagem do Depósito que ele ainda não viu (some ao abrir a conversa)
+  if (u.papel === "empresa") {
+    const [f] = await sql`
+      select count(distinct a.id)::int as n from agendamentos a
+      join agendamento_eventos e on e.agendamento_id = a.id and e.mensagem and not e.fornecedor
+      left join agendamento_leituras l on l.agendamento_id = a.id and l.usuario_id = ${u.id}
+      where a.empresa_cnpj = ${u.empresa_cnpj ?? "-"} and e.criado_em > coalesce(l.lido_em, '-infinity')`;
+    return (f?.n as number) ?? 0;
+  }
+  // Depósito: conversas em que a última mensagem é do fornecedor (esperando resposta)
   const [r] = await sql`
     select count(*)::int as n from agendamentos a
     join lateral (select fornecedor from agendamento_eventos e where e.agendamento_id = a.id and e.mensagem order by criado_em desc, id desc limit 1) m on true
-    where ${visivel(u)} and m.fornecedor = ${u.papel !== "empresa"}`;
+    where ${visivel(u)} and m.fornecedor`;
   return (r?.n as number) ?? 0;
 }
