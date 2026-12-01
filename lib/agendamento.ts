@@ -563,7 +563,9 @@ export async function mensagensDoAgendamento(u: Usuario, id: number): Promise<Me
     select id, texto, usuario_nome, fornecedor, criado_em from agendamento_eventos where agendamento_id = ${id} and mensagem order by criado_em, id`;
   const { marcarAgendamentoLido } = await import("./notificacoes");
   await marcarAgendamentoLido(u, id);
-  return ms.map((m) => ({ id: m.id, texto: m.texto, autor: m.usuario_nome ?? "—", fornecedor: m.fornecedor, em: m.criado_em.toISOString() }));
+  // o fornecedor não sabe quem do Depósito respondeu (o nome fica só para o Depósito e no histórico da NF)
+  const anonimo = u.papel === "empresa";
+  return ms.map((m) => ({ id: m.id, texto: m.texto, autor: anonimo && !m.fornecedor ? "Depósito" : m.usuario_nome ?? "—", fornecedor: m.fornecedor, em: m.criado_em.toISOString() }));
 }
 
 export type Conversa = { id: number; codigo: string; empresa: string; numero_nf: string; status: StatusAgendamento; ultima: string; ultimaDoFornecedor: boolean; em: Date; mensagens: number; naoLidas: number };

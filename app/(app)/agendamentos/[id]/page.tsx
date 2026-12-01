@@ -253,7 +253,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
               {a.eventos.filter((e) => !e.mensagem).map((e) => (
                 <li key={e.id} className="text-sm">
                   <p className="text-slate-800">{e.texto}</p>
-                  <p className="text-xs text-slate-400">{dataHora(e.criado_em)} · {e.usuario_nome}{e.fornecedor ? " (fornecedor)" : ""}</p>
+                  <p className="text-xs text-slate-400">{dataHora(e.criado_em)} · {fornecedor ? (e.fornecedor ? e.usuario_nome : "Depósito") : `${e.usuario_nome}${e.fornecedor ? " (fornecedor)" : ""}`}</p>
                 </li>
               ))}
             </ol>

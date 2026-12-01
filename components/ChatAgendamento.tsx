@@ -63,7 +63,7 @@ export function ChatAgendamento({ id, inicial, souFornecedor, podeEscrever, titu
           return (
             <div key={m.id} className={`flex ${minha ? "justify-end" : "justify-start"}`}>
               <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm shadow-sm ${minha ? "rounded-br-sm bg-marinha text-white" : "rounded-bl-sm bg-white text-slate-800 ring-1 ring-slate-200"}`}>
-                {!minha && <p className="mb-0.5 text-[11px] font-semibold text-marinha">{m.fornecedor ? m.autor : "Depósito"}{!m.fornecedor && <span className="font-normal text-slate-400"> · {m.autor.replace(/ \(Depósito\)$/, "")}</span>}</p>}
+                {!minha && <p className="mb-0.5 text-[11px] font-semibold text-marinha">{m.fornecedor ? m.autor : "Depósito"}{!m.fornecedor && m.autor !== "Depósito" && <span className="font-normal text-slate-400"> · {m.autor.replace(/ \(Depósito\)$/, "")}</span>}</p>}
                 <p className="whitespace-pre-wrap">{m.texto}</p>
                 <p className={`mt-1 text-right text-[10px] ${minha ? "text-white/70" : "text-slate-400"}`}>{hora(m.em)}</p>
               </div>
