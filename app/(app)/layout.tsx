@@ -73,7 +73,7 @@ export default async function LayoutApp({ children }: LayoutProps<"/">) {
         {/* faixa do alto (computador): o sino de notificações fica à direita */}
         <div className="sticky top-0 z-30 hidden h-14 border-b border-slate-200 bg-white/90 backdrop-blur lg:block print:hidden" />
         <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
-        <Avisos />
+        <Avisos fornecedor={u.papel === "empresa"} />
       </div>
     </div>
   );

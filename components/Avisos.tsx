@@ -35,7 +35,7 @@ const ICONE_OUTRO: Record<Notificacao["tipo"], string> = { cadastro: "🏢", age
  * Sino de notificações (com o total em vermelho) e o aviso em destaque: abre ao entrar no sistema e quando chega
  * algo novo — mensagens em que a pessoa foi marcada, pedidos de acesso de fornecedores e novidades dos agendamentos.
  */
-export function Avisos() {
+export function Avisos({ fornecedor = false }: { fornecedor?: boolean }) {
   const [itens, setItens] = useState<AvisoTela[]>([]);
   const [totalMarc, setTotalMarc] = useState(0);
   const [outros, setOutros] = useState<Notificacao[]>([]);
@@ -123,7 +123,7 @@ export function Avisos() {
                 <p className="text-sm font-bold">Notificações</p>
                 {total > 0 && <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold text-white">{total}</span>}
               </div>
-              {!total ? <p className="px-4 py-6 text-center text-sm text-slate-500">Nada pendente por aqui. 🎉</p> : (
+              {!total ? <p className="px-4 py-6 text-center text-sm text-slate-500">{fornecedor ? "Não há nenhuma notificação." : "Nada pendente por aqui. 🎉"}</p> : (
                 <ul className="max-h-[70vh] divide-y divide-slate-100 overflow-y-auto">
                   {totalMarc > 0 && (
                     <li>
@@ -162,7 +162,7 @@ export function Avisos() {
               </span>
               <div>
                 <h2 id="avisos-titulo" className="text-lg font-bold">Você tem {total} notificação(ões)</h2>
-                <p className="text-sm text-red-100">{totalMarc ? "Leia as mensagens e dê ciente ou responda. " : ""}Os demais avisos saem sozinhos quando você resolve.</p>
+                <p className="text-sm text-red-100">{fornecedor ? "Novidades do Depósito sobre as suas entregas." : <>{totalMarc ? "Leia as mensagens e dê ciente ou responda. " : ""}Os demais avisos saem sozinhos quando você resolve.</>}</p>
               </div>
             </div>
 
