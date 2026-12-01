@@ -8,6 +8,9 @@ import { sha256 } from "./assinatura";
 import { analisarDocumento, cadastrarPorDocumento } from "./notas";
 import { enviarDocumento, TAMANHO_MAX, TIPO_NF } from "./documentos";
 import { soDigitos } from "./format";
+import { conferirChave } from "./nfe-pdf";
+import { danfeDoXml } from "./danfe-xml";
+import { XMLParser } from "fast-xml-parser";
 import { etapaPreRecebimento } from "./recebimento";
 import type { ItemNF } from "./nfe";
 
@@ -34,8 +37,8 @@ export const NOME_STATUS_AG: Record<StatusAgendamento, string> = {
   nao_compareceu: "Não compareceu",
 };
 export const ATIVOS: StatusAgendamento[] = ["solicitado", "ajustes", "confirmado"];
-export type TipoArquivo = "nf" | "laudo" | "etiquetas";
-export const NOME_ARQUIVO: Record<TipoArquivo, string> = { nf: "Nota fiscal (PDF)", laudo: "Laudo laboratorial (PDF)", etiquetas: "Etiquetas GS1 (PDF)" };
+export type TipoArquivo = "nf" | "xml" | "laudo" | "etiquetas";
+export const NOME_ARQUIVO: Record<TipoArquivo, string> = { nf: "Nota fiscal (PDF)", xml: "XML da NF-e", laudo: "Laudo laboratorial (PDF)", etiquetas: "Etiquetas GS1 (PDF)" };
 
 export type Agendamento = {
   id: number; codigo: string; empresa_cnpj: string; empresa_nome: string; status: StatusAgendamento;
@@ -231,29 +234,66 @@ const novoCodigo = () => randomBytes(4).toString("hex").toUpperCase().slice(0, 6
 async function guardarArquivo(u: Usuario, agendamentoId: number, tipo: TipoArquivo, nome: string, bytes: Uint8Array) {
   if (!bytes.length) throw new Error(`${NOME_ARQUIVO[tipo]}: o arquivo está vazio.`);
   if (bytes.length > TAMANHO_MAX) throw new Error(`${NOME_ARQUIVO[tipo]}: o arquivo tem ${(bytes.length / 1048576).toFixed(1)} MB; o limite é ${TAMANHO_MAX / 1048576} MB.`);
-  if (Buffer.from(bytes.subarray(0, 1024)).toString("latin1").indexOf("%PDF") < 0) throw new Error(`${NOME_ARQUIVO[tipo]}: envie um arquivo PDF (se forem imagens, junte tudo num único PDF).`);
+  const xml = tipo === "xml";
+  if (!xml && Buffer.from(bytes.subarray(0, 1024)).toString("latin1").indexOf("%PDF") < 0) throw new Error(`${NOME_ARQUIVO[tipo]}: envie um arquivo PDF (se forem imagens, junte tudo num único PDF).`);
   const hash = sha256(bytes);
-  const limpo = nome.replace(/[^\w.\- ()À-ÿ]/g, "_").slice(-120) || `${tipo}.pdf`;
-  const local = await guardar(`agendamentos/${agendamentoId}/${tipo}-${hash.slice(0, 12)}.pdf`, bytes, "application/pdf");
+  const ext = xml ? "xml" : "pdf", mime = xml ? "application/xml" : "application/pdf";
+  const limpo = nome.replace(/[^\w.\- ()À-ÿ]/g, "_").slice(-120) || `${tipo}.${ext}`;
+  const local = await guardar(`agendamentos/${agendamentoId}/${tipo}-${hash.slice(0, 12)}.${ext}`, bytes, mime);
   await sql.begin(async (tx) => {
     await tx`update agendamento_arquivos set substituido_em = now() where agendamento_id = ${agendamentoId} and tipo = ${tipo} and substituido_em is null`;
     await tx`insert into agendamento_arquivos (agendamento_id, tipo, nome, mime, tamanho, sha256, armazenamento, chave, conteudo, enviado_por)
-             values (${agendamentoId}, ${tipo}, ${limpo}, 'application/pdf', ${bytes.length}, ${hash}, ${local.armazenamento}, ${local.chave},
+             values (${agendamentoId}, ${tipo}, ${limpo}, ${mime}, ${bytes.length}, ${hash}, ${local.armazenamento}, ${local.chave},
                      ${local.armazenamento === "banco" ? Buffer.from(bytes) : null}, ${u.nome})`;
     await evento(tx as never, agendamentoId, u, `${NOME_ARQUIVO[tipo]} enviado: ${limpo}`);
   });
 }
 
-/** Passo 1: o fornecedor envia o PDF da NF; o sistema lê a DANFE e cria o rascunho com os dados da NF. */
+/** É um XML? (pelo conteúdo, não pelo nome do arquivo) */
+const ehXml = (bytes: Uint8Array) => /^\s*(\uFEFF)?\s*</.test(Buffer.from(bytes.subarray(0, 200)).toString("utf8"));
+
+/**
+ * XML da NF-e enviado pelo fornecedor: precisa ser o XML AUTORIZADO (com o protocolo da SEFAZ, situação 100),
+ * de produção, modelo 55, com a chave válida e igual à do protocolo. É a forma mais segura: os dados vêm da própria NF-e.
+ */
+export function conferirXmlAutorizado(xml: string) {
+  const raiz = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_", parseTagValue: false, removeNSPrefix: true }).parse(xml) as Record<string, Record<string, Record<string, Record<string, unknown>>>>;
+  const proc = raiz.nfeProc;
+  if (!proc) {
+    if (raiz.NFe) throw new Error("Este XML ainda não tem a autorização da SEFAZ (falta o protocolo). Envie o XML autorizado, que o seu sistema emissor gera depois da autorização (geralmente com “-procNFe” ou “-nfe” no nome).");
+    throw new Error("O arquivo não é o XML de uma NF-e.");
+  }
+  const prot = proc.protNFe?.infProt ?? {};
+  const inf = proc.NFe?.infNFe ?? {};
+  const chaveNFe = String(inf["@_Id"] ?? "").replace(/\D/g, "");
+  const ide = (inf.ide ?? {}) as Record<string, unknown>;
+  if (String(prot.cStat ?? "") !== "100") throw new Error(`A NF-e não está autorizada pela SEFAZ (situação ${prot.cStat ?? "sem protocolo"}${prot.xMotivo ? `: ${prot.xMotivo}` : ""}).`);
+  if (String(prot.tpAmb ?? "1") !== "1" || String(ide.tpAmb ?? "1") !== "1") throw new Error("Este XML é de homologação (ambiente de testes da SEFAZ), não tem valor fiscal.");
+  if (String(ide.mod ?? "") !== "55") throw new Error("O XML não é de uma NF-e (modelo 55).");
+  if (!conferirChave(chaveNFe)) throw new Error("A chave de acesso do XML é inválida.");
+  if (String(prot.chNFe ?? "").replace(/\D/g, "") !== chaveNFe) throw new Error("A chave do protocolo de autorização não confere com a chave da NF-e.");
+}
+
+/**
+ * Passo 1: o fornecedor envia o XML da NF-e (recomendado) ou o PDF da DANFE; o sistema lê os dados e cria o rascunho.
+ * Com o XML, a DANFE em PDF é gerada a partir dele (vai para o processo como o PDF da NF).
+ */
 export async function iniciarAgendamento(u: Usuario, nome: string, bytes: Uint8Array) {
   if (u.papel !== "empresa" || !u.empresa_cnpj) throw new Error("Só o fornecedor cria agendamentos (pelo login com o CNPJ da empresa).");
+  const xml = ehXml(bytes) ? Buffer.from(bytes).toString("utf8").replace(/^\uFEFF/, "") : null;
   let previa;
   try {
-    previa = await analisarDocumento({ tipo: "pdf", conteudo: Buffer.from(bytes).toString("base64") });
+    if (xml) conferirXmlAutorizado(xml);
+    previa = await analisarDocumento(xml ? { tipo: "xml", conteudo: xml } : { tipo: "pdf", conteudo: Buffer.from(bytes).toString("base64") });
   } catch (e) {
-    throw new Error(`Não foi possível ler a NF: ${(e instanceof Error ? e.message : "PDF inválido").replace(/\.+$/, "")}. Envie o PDF da DANFE gerado pelo sistema emissor (não digitalizado).`);
+    const m = (e instanceof Error ? e.message : "arquivo inválido").replace(/\.+$/, "");
+    throw new Error(xml ? `XML da NF-e: ${m}.` : `Não foi possível ler a NF: ${m}. Se puder, envie o XML da NF-e (mais seguro); ou o PDF da DANFE gerado pelo sistema emissor (não digitalizado).`);
   }
   const { nf } = previa;
+  let danfe: Uint8Array | null = null;
+  if (xml) {
+    try { danfe = await danfeDoXml(xml); } catch (e) { throw new Error(`Não foi possível montar a DANFE a partir do XML: ${e instanceof Error ? e.message : "erro"}`); }
+  }
   if (soDigitos(nf.emit_cnpj) !== u.empresa_cnpj) throw new Error(`Esta NF foi emitida pelo CNPJ ${nf.emit_cnpj}, diferente do CNPJ da sua empresa.`);
   const [ja] = await sql`select numero, status from notas where chave = ${nf.chave} and status <> 'arquivada' limit 1`;
   if (ja) throw new Error(`A NF ${ja.numero} já está registrada no Depósito (já foi recebida).`);
@@ -275,8 +315,12 @@ export async function iniciarAgendamento(u: Usuario, nome: string, bytes: Uint8A
       if (!(e instanceof Error && /agendamentos_codigo/.test(e.message))) throw e;
     }
   }
-  await evento(sql, id, u, `Rascunho criado a partir da NF ${nf.numero} (lida do PDF)`);
-  await guardarArquivo(u, id, "nf", nome, bytes);
+  await sql`update agendamentos set origem = ${xml ? "xml" : "pdf"} where id = ${id}`;
+  await evento(sql, id, u, `Rascunho criado a partir da NF ${nf.numero} (${xml ? "lida do XML autorizado da NF-e" : "lida do PDF da DANFE"})`);
+  if (xml && danfe) {
+    await guardarArquivo(u, id, "xml", nome, bytes);
+    await guardarArquivo(u, id, "nf", `DANFE NF ${nf.numero} (gerada do XML).pdf`, danfe);
+  } else await guardarArquivo(u, id, "nf", nome, bytes);
   return id;
 }
 
@@ -293,7 +337,7 @@ export async function enviarArquivoAgendamento(u: Usuario, id: number, tipo: Tip
   if (!a || (u.papel === "empresa" && a.empresa_cnpj !== u.empresa_cnpj)) throw new Error("Agendamento não encontrado.");
   if (!(await podeAnalisarAgendamento(u)) && u.papel !== "empresa") throw new Error("Seu perfil não envia arquivos de agendamento.");
   if (!["rascunho", "solicitado", "ajustes", "confirmado"].includes(a.status)) throw new Error("Este agendamento já foi encerrado.");
-  if (tipo === "nf") throw new Error("Para trocar a NF, cancele este agendamento e crie outro com o PDF correto.");
+  if (tipo === "nf" || tipo === "xml") throw new Error("Para trocar a NF, cancele este agendamento e crie outro com o arquivo correto.");
   await guardarArquivo(u, id, tipo, nome, bytes);
   // o fornecedor trocou um arquivo depois de confirmado: volta para conferência
   if (u.papel === "empresa" && (a.status === "confirmado" || a.status === "ajustes")) {
@@ -398,7 +442,10 @@ export async function registrarChegada(u: Usuario, id: number) {
   const bytesDe = async (t: TipoArquivo) => { const f = arqs.find((x) => x.tipo === t); const r = f ? await arquivoDoAgendamento(u, f.id) : null; return f && r ? { nome: f.nome, bytes: r.bytes } : null; };
   const nfArq = await bytesDe("nf");
   if (!nfArq) throw new Error(`Entrega ${a.codigo}: o PDF da NF não está no agendamento.`);
-  const r = await cadastrarPorDocumento(u, { tipo: "pdf", conteudo: Buffer.from(nfArq.bytes).toString("base64") }, {
+  // com o XML autorizado, a NF é cadastrada pelo XML (dados completos e o XML guardado na NF)
+  const xmlArq = await bytesDe("xml");
+  const doc = xmlArq ? { tipo: "xml" as const, conteudo: Buffer.from(xmlArq.bytes).toString("utf8").replace(/^\uFEFF/, "") } : { tipo: "pdf" as const, conteudo: Buffer.from(nfArq.bytes).toString("base64") };
+  const r = await cadastrarPorDocumento(u, doc, {
     oc: a.oc ?? undefined, autorizado: true,
     obs: `Entrega agendada (código ${a.codigo}) recebida no Pré-Recebimento. Processo: ${a.processo ?? "—"}${a.primeira_entrega ? " · primeira entrega da OC" : ""}${a.volumes ? ` · ${a.volumes} volume(s)` : ""}.`,
   });

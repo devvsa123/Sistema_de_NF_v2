@@ -138,7 +138,15 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
                     <span className="block text-xs text-slate-500">{f.tamanho >= 1048576 ? `${(f.tamanho / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(f.tamanho / 1024))} KB`} · {dataHora(f.criado_em)}</span>
                   </p>
                 ) : <p className="mt-1 text-sm text-red-700">Falta enviar.</p>}
-                {editavel && t !== "nf" && (
+                {t === "nf" && arquivo("xml") && (
+                  <p className="mt-1.5 text-xs">
+                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800 ring-1 ring-emerald-200">✔ XML autorizado pela SEFAZ</span>{" "}
+                    {arquivo("xml")!.excluido_em ? <span className="text-slate-500">(está na NF)</span>
+                      : <a href={`/api/agendamentos/arquivos/${arquivo("xml")!.id}?baixar`} className="font-medium text-marinha hover:underline">baixar XML</a>}
+                    <span className="block text-slate-500">A DANFE acima foi gerada a partir do XML.</span>
+                  </p>
+                )}
+                {editavel && (t === "laudo" || t === "etiquetas") && (
                   <div className="mt-2 border-t border-slate-100 pt-2">
                     <EnviarPdfAgendamento id={a.id} tipo={t} rotulo={f ? "Trocar o arquivo" : "Enviar o PDF"} botao={f ? "Trocar" : "Enviar"}
                       ajuda={t === "etiquetas" ? "Um PDF com as etiquetas geradas (se forem imagens, junte num único PDF)." : undefined} />

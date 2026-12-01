@@ -12,7 +12,7 @@ const MAXIMO = 25 * 1024 * 1024;
  * Envio de um PDF do agendamento, em partes (PDF grande não esbarra no limite de cada requisição).
  * Sem `id`: é o PDF da NF que cria o agendamento (rascunho) e abre a página dele.
  */
-export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda }: { id?: number; tipo: "nf" | "laudo" | "etiquetas"; rotulo: string; botao: string; ajuda?: string }) {
+export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda, aceitaXml }: { id?: number; tipo: "nf" | "laudo" | "etiquetas"; rotulo: string; botao: string; ajuda?: string; aceitaXml?: boolean }) {
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [progresso, setProgresso] = useState("");
   const [erro, setErro] = useState("");
@@ -24,7 +24,9 @@ export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda }: { id?: 
     if (!arquivo) return;
     setErro("");
     if (arquivo.size > MAXIMO) { setErro(`O arquivo tem ${(arquivo.size / 1048576).toFixed(1)} MB; o limite é 25 MB. Reduza o PDF e envie de novo.`); return; }
-    if (!/\.pdf$/i.test(arquivo.name) && arquivo.type !== "application/pdf") { setErro("Envie um arquivo PDF. Se forem imagens, junte tudo num único PDF."); return; }
+    const xml = /\.xml$/i.test(arquivo.name) || /xml/.test(arquivo.type);
+    if (xml && !aceitaXml) { setErro("Envie um arquivo PDF."); return; }
+    if (!xml && !/\.pdf$/i.test(arquivo.name) && arquivo.type !== "application/pdf") { setErro(aceitaXml ? "Envie o XML da NF-e ou o PDF da DANFE." : "Envie um arquivo PDF. Se forem imagens, junte tudo num único PDF."); return; }
     const envio = crypto.randomUUID();
     const total = Math.max(1, Math.ceil(arquivo.size / PARTE));
     try {
@@ -59,7 +61,7 @@ export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda }: { id?: 
     <form onSubmit={enviar} className="space-y-2">
       <label className="block">
         <span className="rotulo">{rotulo}</span>
-        <input key={chave} type="file" accept=".pdf,application/pdf" required disabled={!!progresso} className="campo pt-1.5" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
+        <input key={chave} type="file" accept={aceitaXml ? ".xml,.pdf,application/pdf,text/xml,application/xml" : ".pdf,application/pdf"} required disabled={!!progresso} className="campo pt-1.5" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
       </label>
       {ajuda && <p className="text-xs text-slate-500">{ajuda}</p>}
       <div className="flex flex-wrap items-center gap-3">

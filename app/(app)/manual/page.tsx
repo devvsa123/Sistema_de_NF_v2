@@ -115,7 +115,7 @@ export default async function Manual() {
         {u.papel === "empresa" ? <>
           <p>Em <B>Agendar entrega</B>, agende cada NF antes de trazer o material ao Depósito:</p>
           <Lista>
-            <li><B>+ Novo agendamento</B> → envie o <B>PDF da DANFE</B> (gerado pelo seu sistema emissor, não digitalizado). O sistema lê os dados da NF.</li>
+            <li><B>+ Novo agendamento</B> → envie o <B>XML da NF-e</B> (recomendado: o arquivo .xml autorizado, com o protocolo da SEFAZ) ou o <B>PDF da DANFE</B> (gerado pelo seu sistema emissor, não digitalizado). Com o XML, os dados vêm da própria NF-e, sem erro de leitura, e o sistema monta a DANFE em PDF a partir dele.</li>
             <li>Na página do agendamento, envie o <B>laudo laboratorial</B> (PDF, emitido nos últimos meses exigidos) e as <B>etiquetas no padrão GS1</B> (um PDF com as etiquetas geradas: PI, QR Code, GTIN, descrição, quantidade e tamanho, conforme a MAR 71000/522N).</li>
             <li>Preencha a OC, o número do processo, se é a primeira entrega da OC, a data de emissão do laudo e os dados da entrega, escolha uma <B>janela livre</B> no calendário e clique em <B>Enviar para conferência</B>.</li>
             <li>O Depósito confere a NF, o laudo e as etiquetas antes da entrega. A situação muda para <B>Confirmado</B> (com o dia e o horário) ou <B>Ajustes pedidos</B>, com a explicação: corrija e clique em <B>Reenviar para conferência</B>.</li>
@@ -125,7 +125,7 @@ export default async function Manual() {
         </> : <>
           <p>Os fornecedores agendam as entregas pelo sistema (substitui o formulário e a planilha). Cada fornecedor pede o acesso na tela de login (<B>Solicite o cadastro da sua empresa</B>); o pedido chega preenchido em <B>Administração → Usuários</B>, no quadro <B>Solicitações de acesso de fornecedores</B>, para aprovar ou recusar. O login é o CNPJ, com perfil Fornecedor.</p>
           <Lista>
-            <li><B>Pedido</B>: o fornecedor envia o PDF da NF (o sistema lê os dados), o laudo laboratorial, as etiquetas GS1 e escolhe uma janela com vaga.</li>
+            <li><B>Pedido</B>: o fornecedor envia o XML da NF-e (recomendado) ou o PDF da DANFE, o laudo laboratorial, as etiquetas GS1 e escolhe uma janela com vaga. O XML só é aceito se for o autorizado pela SEFAZ (protocolo com situação 100, ambiente de produção, chave válida e emitido pelo CNPJ do fornecedor); a DANFE em PDF é gerada a partir dele, e na chegada a NF é cadastrada pelo XML (marcada como “XML”). Na página do agendamento aparece “✔ XML autorizado pela SEFAZ”.</li>
             <li><B>Conferência prévia</B> (menu <B>Agendamentos</B>): abra a NF, o laudo e as etiquetas, marque o que está conforme e <B>Confirme a entrega</B> (pode trocar o dia ou encaixar numa janela lotada), <B>Peça ajustes</B> (o fornecedor corrige e reenvia) ou <B>Recuse</B> (ex.: OC cancelada, OC sem aceite). Conferem: o administrador geral, o Pré-Recebimento e quem tiver a marca <B>Analisa e confirma agendamentos</B> no cadastro de usuário.</li>
             <li><B>Calendário</B>: as entregas de cada dia e as vagas das janelas.</li>
             <li><B>Conversa com o fornecedor</B>: cada agendamento tem uma conversa entre o fornecedor e o Depósito; o contato é feito por ela (o cadastro não pede telefone), para ficar tudo registrado. Na lista, “💬 aguardando resposta” marca os agendamentos em que a última mensagem é do fornecedor, e o indicador no topo conta quantos estão sem resposta. A NF recebida mostra o código da entrega e o link para a conversa.</li>
