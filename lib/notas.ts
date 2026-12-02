@@ -60,6 +60,8 @@ function condicoes(u: Usuario, f: Filtros, prazoReprov: number) {
   }
   const s = f.situacao ?? "";
   if (s.startsWith("etapa:")) c.push(sql`n.status = 'em_tramite' and n.etapa_id = ${Number(s.slice(6)) || 0}`);
+  // para armazenar: arrecadadas e ainda não armazenadas (a mesma lista da aba "Para armazenar" da Estocagem)
+  else if (s === "armazenar") c.push(sql`n.arrecadada_em is not null and n.armazenada_em is null and n.status in ('em_tramite','finalizada')`);
   else if (s === "concluidas") c.push(sql`n.status in ('finalizada','retirada','arquivada')`);
   else if (["aguardando_entrega", "em_tramite", "reprovada", "finalizada", "retirada", "arquivada"].includes(s)) c.push(sql`n.status = ${s}`);
   if (f.cnpj && ehInterno(u)) c.push(sql`n.emit_cnpj = ${soDigitos(f.cnpj)}`);

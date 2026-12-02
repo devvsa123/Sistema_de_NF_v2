@@ -45,6 +45,7 @@ export default async function Notas({ searchParams }: PageProps<"/notas">) {
             <option value="reprovada">Reprovada</option>
             <option value="retirada">Retirada pelo fornecedor</option>
             <option value="concluidas">Todas as concluídas</option>
+            {interno && <option value="armazenar">Para armazenar (arrecadadas, ainda não armazenadas)</option>}
           </select>
         </label>
         {interno && (
@@ -141,7 +142,12 @@ export default async function Notas({ searchParams }: PageProps<"/notas">) {
                   )}
                   <td className="whitespace-nowrap text-right tabular-nums">{moeda(n.valor)}</td>
                   <td className="whitespace-nowrap">{n.oc}</td>
-                  <td><Selo nota={n} paraEmpresa={!interno} /></td>
+                  <td>
+                    <Selo nota={n} paraEmpresa={!interno} />
+                    {interno && n.arrecadada_em && !n.armazenada_em && (n.status === "em_tramite" || n.status === "finalizada") && (
+                      <span title="Arrecadada e ainda não armazenada" className="mt-1 block w-fit rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-inset ring-amber-200">Para armazenar</span>
+                    )}
+                  </td>
                   <td className="whitespace-nowrap">{n.status === "aguardando_entrega" ? <span className="text-violet-700">—</span> : data(n.recebida_em)}</td>
                   <td className="whitespace-nowrap">
                     {!interno ? data(n.etapa_desde) : n.status === "em_tramite" || n.status === "reprovada" ? (

@@ -363,6 +363,7 @@ export default async function Manual() {
         <p>Em <Ir href="/notas">{u.papel === "empresa" ? "Minhas notas" : "Notas fiscais"}</Ir>, a pesquisa livre aceita número da NF, chave de acesso, {u.papel === "empresa" ? "" : "empresa, CNPJ, "}OC e empenho. Combine com situação, período de recebimento e faixa de valor.</p>
         <Lista>
           {u.papel !== "empresa" && <li><B>Somente fora do prazo</B> mostra as NF atrasadas em qualquer etapa.</li>}
+          {u.papel !== "empresa" && <li>Em <B>Situação</B>, a opção <B>Para armazenar</B> mostra as NF arrecadadas que ainda não foram armazenadas (a mesma lista da aba “Para armazenar” da Estocagem), em qualquer etapa ou já finalizadas. Na lista, elas ganham a etiqueta “Para armazenar”.</li>}
           {u.papel !== "empresa" && <li><B>Tempo total acima de / até (dias)</B> filtra pelo tempo desde a chegada ao depósito (até hoje, ou até a conclusão da NF): por exemplo, acima de 40 com a situação “Em trâmite” mostra as NF paradas há mais de 40 dias. A planilha (CSV) sai com os mesmos filtros.</li>}
           <li><B>Ordenar por</B>: recebimento (mais recentes ou mais antigas primeiro), conclusão (as NF ainda em trâmite ficam no fim), {u.papel !== "empresa" ? "empresa (A a Z), tempo total (maior ou menor primeiro), " : ""}maior valor ou número da NF. A planilha (CSV) sai na mesma ordem.</li>
           <li><B>Exportar planilha (CSV)</B> baixa o resultado para abrir no Excel.</li>
