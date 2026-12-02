@@ -12,7 +12,7 @@ import { BotaoDocumentos } from "./DocumentosProcesso";
 
 export type LinhaFila = {
   id: number; numero: string; empresa: string; valor: string; oc: string; dias: string; farol: "verde" | "amarelo" | "vermelho" | null;
-  obs: string; comentarios: number; docs: number; docsFaltando: string; faltaDocs?: string[]; faltaAssinaturas?: string[]; sobMedida: boolean; servico: boolean; parcial?: boolean; parcialMotivo?: string; pendenciasAdmin?: string[]; reprovacao: string; idPa: string; editaIdPa: boolean; exigeIdPa: boolean; obsOc: string; arrecadada: boolean; recebida: string; total: string; situacao?: string;
+  obs: string; comentarios: number; docs: number; docsFaltando: string; faltaDocs?: string[]; faltaAssinaturas?: string[]; sobMedida: boolean; servico: boolean; parcial?: boolean; parcialMotivo?: string; pendenciasAdmin?: string[]; complemento?: boolean; reprovacao: string; idPa: string; editaIdPa: boolean; exigeIdPa: boolean; obsOc: string; arrecadada: boolean; recebida: string; total: string; situacao?: string;
 };
 export type BotaoFila = { acao: Acao; rotulo: string; estilo?: "principal" | "sec" | "perigo" };
 
@@ -111,6 +111,7 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
                   <td className="min-w-48">
                     <Link href={linkNota(l.id, volta)} className="font-semibold text-marinha hover:underline">{l.numero}</Link>
                     {l.reprovacao && <span title="A perícia indicou reprovação; aguarda a resolução do Diretor" className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">{l.reprovacao === "tecnica" ? "Reprovação indicada" : "Reprovada na perícia"}</span>}
+                    {l.complemento && <span title="Entrega da falta de uma NF recebida a menor: só as quantidades que faltavam" className="ml-2 rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">Complemento de falta</span>}
                     {l.parcial && <span title={`NF Parcial: recebida a menor${l.parcialMotivo ? ` — ${l.parcialMotivo}` : ""}`} className="ml-2 rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">NF Parcial</span>}
                     {!!l.pendenciasAdmin?.length && <span title={`Pendências marcadas pelo administrador geral (só ele tramita a NF até serem resolvidas): ${l.pendenciasAdmin.join("; ")}`} className="ml-2 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">⚡ {l.pendenciasAdmin.length} pendência(s) do admin · travada</span>}
                     {l.sobMedida && <span title="Material sob medida" className="ml-2 rounded bg-violet-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">Sob medida</span>}

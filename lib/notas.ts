@@ -12,7 +12,7 @@ export type NotaLista = {
   id: number; chave: string | null; numero: string; serie: string | null; emit_cnpj: string; emit_nome: string; valor: string;
   oc: string | null; status: string; etapa_id: number | null; etapa_nome: string | null; prazo_dias: number | null;
   recebida_em: Date; concluida_em: Date | null; etapa_desde: Date; arrecadada_em: Date | null; armazenada_em: Date | null;
-  tem_xml: boolean; fonte: string | null; sob_medida: boolean; dias_etapa: number; dias_arrecadada: number | null; dias_total: number; ultima_obs: string | null; obs_oc: string | null; n_comentarios?: number; n_docs?: number; docs_faltando?: string | null; id_pa: string | null; exige_id_pa: boolean; indicacao_reprovacao: "pericia" | "tecnica" | null; tipo_nf: TipoNF; tipo_nf_motivo: string | null; parcial: boolean; parcial_motivo: string | null; categoria: Categoria; previsao_entrega: string | null;
+  tem_xml: boolean; fonte: string | null; sob_medida: boolean; dias_etapa: number; dias_arrecadada: number | null; dias_total: number; ultima_obs: string | null; obs_oc: string | null; n_comentarios?: number; n_docs?: number; docs_faltando?: string | null; id_pa: string | null; exige_id_pa: boolean; indicacao_reprovacao: "pericia" | "tecnica" | null; tipo_nf: TipoNF; tipo_nf_motivo: string | null; parcial: boolean; parcial_motivo: string | null; categoria: Categoria; previsao_entrega: string | null; complemento_de: number | null;
 };
 
 export type Nota = NotaLista & {
@@ -28,7 +28,7 @@ export function visivel(u: Usuario) {
 const COLUNAS = sql`
   n.id, n.chave, n.numero, n.serie, n.emit_cnpj, n.emit_nome, n.valor, n.oc, n.status, n.etapa_id, e.nome as etapa_nome,
   e.prazo_dias, n.recebida_em, n.concluida_em, n.etapa_desde, n.arrecadada_em, n.armazenada_em, n.tem_xml, n.fonte, n.sob_medida, n.obs_oc, n.id_pa, n.exige_id_pa, n.indicacao_reprovacao, n.tipo_nf, n.tipo_nf_motivo, n.parcial, n.parcial_motivo, n.categoria,
-  to_char(n.previsao_entrega, 'YYYY-MM-DD') as previsao_entrega,
+  to_char(n.previsao_entrega, 'YYYY-MM-DD') as previsao_entrega, n.complemento_de,
   extract(epoch from (now() - n.etapa_desde)) / 86400 as dias_etapa,
   extract(epoch from (now() - n.arrecadada_em)) / 86400 as dias_arrecadada,
   case when n.status = 'aguardando_entrega' then 0 else extract(epoch from (coalesce(n.concluida_em, now()) - n.recebida_em)) / 86400 end as dias_total`;
@@ -218,9 +218,10 @@ export async function analisarDocumento(doc: Documento): Promise<PreviaXml> {
   const [existente] = await sql`select id, tem_xml, fonte, oc from notas where chave = ${nf.chave}
                                 order by (status in ('em_tramite','reprovada')) desc, id desc limit 1`;
   const e = (existente as PreviaXml["existente"]) ?? null;
+  const dica = " Se for a entrega de uma falta, abra a NF original e use “Registrar entrega da falta”.";
   const bloqueio = !e ? null
-    : e.tem_xml ? `NF ${nf.numero} já está cadastrada com XML.`
-    : doc.tipo === "pdf" && e.fonte ? `NF ${nf.numero} já está cadastrada com os dados da consulta.`
+    : e.tem_xml ? `NF ${nf.numero} já está cadastrada com XML.${dica}`
+    : doc.tipo === "pdf" && e.fonte ? `NF ${nf.numero} já está cadastrada com os dados da consulta.${dica}`
     : null;
   return { nf, existente: e, bloqueio, ...classificarNF(nf), origem };
 }
@@ -288,6 +289,10 @@ export async function cadastrarManual(
     const [dup] = await sql`select id from notas where chave = ${chave} limit 1`;
     if (dup) throw new Error("Já existe uma NF cadastrada com esta chave de acesso.");
   }
+  // mesma NF (número + empresa) já cadastrada: evita a duplicidade (a entrega da falta parte da NF original)
+  const [mesma] = await sql`select id, status, parcial from notas where numero = ${d.numero.trim()} and emit_cnpj = ${cnpj} and categoria = 'nf' order by id desc limit 1`;
+  if (mesma)
+    throw new Error(`A NF ${d.numero.trim()} desta empresa já está cadastrada (registro nº ${mesma.id}).${mesma.parcial ? " Ela foi recebida a menor: para registrar a entrega da falta, abra a NF e use “Registrar entrega da falta”." : " Se for a entrega de uma falta, abra a NF original: a entrega da falta é registrada a partir dela."}`);
   const etapa = await etapaInicial(!!d.sobMedida);
   const nota = { numero: d.numero.trim(), chave, emit_nome: d.nome.trim(), emit_cnpj: cnpj, oc: d.oc?.trim() || null };
   return sql.begin(async (tx) => {

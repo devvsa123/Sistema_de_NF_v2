@@ -13,6 +13,7 @@ import { DocumentosNota } from "@/components/DocumentosNota";
 import { podeEscolherModalidade } from "@/lib/documentos";
 import { PacoteFinal } from "@/components/PacoteFinal";
 import { PrioridadesNota } from "@/components/Prioridades";
+import { EntregaFalta } from "@/components/EntregaFalta";
 import { liberacoesPorPrioridade, prioridadesDaNota } from "@/lib/prioridades";
 import { previsaoDaNota } from "@/lib/previsao";
 import { sql } from "@/lib/db";
@@ -117,6 +118,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-2xl font-bold text-slate-800">{mapa ? `Mapa de devolução nº ${nota.numero}` : <>NF {nota.numero}{nota.serie ? <span className="text-base font-medium text-slate-400"> / série {nota.serie}</span> : null}</>}</h1>
               {mapa && <span className="rounded-full bg-teal-600 px-2.5 py-0.5 text-xs font-bold uppercase text-white">Mapa de devolução</span>}
+              {nota.complemento_de && <span className="rounded-full bg-orange-600 px-2.5 py-0.5 text-xs font-bold uppercase text-white">Complemento de falta</span>}
               <Selo nota={nota} paraEmpresa={!interno} />
               {interno && nota.status === "em_tramite" && nota.indicacao_reprovacao && <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-bold uppercase text-white">{nota.indicacao_reprovacao === "tecnica" ? "Reprovação indicada pela Técnica" : "Reprovada na perícia — aguarda resolução do Diretor"}</span>}
               {interno && nota.parcial && <span title={nota.parcial_motivo ?? undefined} className="rounded-full bg-orange-500 px-2.5 py-0.5 text-xs font-bold uppercase text-white">NF Parcial — recebida a menor</span>}
@@ -174,6 +176,11 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
           </div>
         )}
         {nota.chave && <p className="mt-3 break-all font-mono text-xs text-slate-400">Chave: {nota.chave}</p>}
+        {nota.complemento_de && (
+          <p className="mt-3 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-900 ring-1 ring-orange-200">
+            📦 <strong>Complemento de falta:</strong> este trâmite é a entrega do que faltou na <Link href={`/notas/${nota.complemento_de}#falta`} className="font-semibold underline">NF {nota.numero} original</Link>. Os itens e o valor são só os da falta.
+          </p>
+        )}
         {nota.status === "aguardando_entrega" && (
           <p className="mt-3 rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900 ring-1 ring-violet-200">
             📦 <strong>Aguardando entrega</strong>{nota.previsao_entrega ? <> · previsão: <strong>{nota.previsao_entrega.split("-").reverse().join("/")}</strong></> : null}.
@@ -260,6 +267,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
         </div>
       )}
 
+      {interno && !mapa && <EntregaFalta nota={nota} u={u} />}
       {interno && !mapa && <PrioridadesNota nota={nota} admin={u.papel === "admin"} />}
       {pacoteFinal && <PacoteFinal notaId={nota.id} numero={nota.numero} empresa={nota.emit_nome} obrigatorio={await exigePacoteFinal()} />}
       {interno && <DocumentosNota nota={nota} podeAnexar={u.papel === "admin" || (u.papel === "interno" && nota.status !== "finalizada")} ehAdmin={u.papel === "admin"} usuarioId={u.id} escolheModalidade={podeEscolherModalidade(u, etapas)} liberacao={liberacao} />}
