@@ -150,8 +150,9 @@ export async function lerDanfe(bytes: Uint8Array, lidas?: LinhaPdf[]): Promise<N
   const numero = String(Number(chave.slice(25, 34)));
 
   // número impresso na DANFE confere com a chave
-  const nImpresso = tudo.match(/N[º°o.]*\.?\s*0*([\d.]{1,11})\s/i);
-  if (nImpresso && Number(soDigitos(nImpresso[1])) !== Number(numero) && !tudo.includes(numero))
+  // (cada "Nº" seguido de um número; o leiaute pode separar o rótulo do número, então basta um deles conferir)
+  const impressos = [...tudo.matchAll(/N[º°o]\.?\s*:?\s*(\d{1,3}(?:\.\d{3}){1,2}|\d{1,9})(?![\d.,\/])/gi)].map((m) => Number(soDigitos(m[1]))).filter((n) => n > 0);
+  if (impressos.length && !impressos.includes(Number(numero)) && !tudo.includes(numero))
     throw new Error("O número impresso na DANFE não confere com a chave de acesso.");
 
   // ----- emitente -----
