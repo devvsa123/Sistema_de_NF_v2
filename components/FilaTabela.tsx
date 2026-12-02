@@ -90,8 +90,9 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
           <input className="campo max-w-xs" placeholder={mapas ? "Filtrar por número do mapa ou CAM…" : "Filtrar por número, empresa ou OC…"} value={filtro} onChange={(e) => setFiltro(e.target.value)} />
           <span className="text-sm text-slate-500">{sel.size ? `${sel.size} selecionada(s)` : `${visiveis.length} nota(s)`}</span>
         </div>
-        <div className="overflow-x-auto">
-          <table className="tabela">
+        {/* a tabela rola dentro do quadro: as barras de rolagem (lateral e vertical) ficam sempre à vista, e o cabeçalho fica fixo */}
+        <div className="max-h-[calc(100vh-10rem)] min-h-72 overflow-auto">
+          <table className="tabela tabela-fixa">
             <thead>
               <tr>
                 <th className="w-8">
@@ -107,7 +108,7 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
               {visiveis.map((l) => (
                 <tr key={l.id} className={sel.has(l.id) ? "!bg-blue-50" : l.reprovacao ? "bg-red-50 shadow-[inset_4px_0_0_#dc2626]" : l.parcial ? "bg-orange-50/70 shadow-[inset_3px_0_0_#f97316]" : l.sobMedida ? "bg-violet-50/70 shadow-[inset_3px_0_0_#7c3aed]" : ""}>
                   <td><input type="checkbox" aria-label={`Selecionar NF ${l.numero}`} checked={sel.has(l.id)} onChange={() => alternar(l.id)} /></td>
-                  <td className="whitespace-nowrap">
+                  <td className="min-w-48">
                     <Link href={linkNota(l.id, volta)} className="font-semibold text-marinha hover:underline">{l.numero}</Link>
                     {l.reprovacao && <span title="A perícia indicou reprovação; aguarda a resolução do Diretor" className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">{l.reprovacao === "tecnica" ? "Reprovação indicada" : "Reprovada na perícia"}</span>}
                     {l.parcial && <span title={`NF Parcial: recebida a menor${l.parcialMotivo ? ` — ${l.parcialMotivo}` : ""}`} className="ml-2 rounded bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">NF Parcial</span>}
@@ -121,7 +122,7 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
                     {laudo && <Link href={`/notas/${l.id}/laudo${volta ? `?volta=${encodeURIComponent(volta)}` : ""}`} className="ml-2 rounded border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:border-marinha hover:text-marinha">Parecer</Link>}
                     {l.situacao && <span className="block text-xs text-slate-500">{l.situacao}</span>}
                     {(l.faltaDocs?.length || l.faltaAssinaturas?.length) ? (
-                      <span className="mt-1 block w-60 whitespace-normal text-[11px] leading-snug text-red-700" title={`Falta até esta etapa: ${l.docsFaltando}`}>
+                      <span className="mt-1 block max-w-60 whitespace-normal text-[11px] leading-snug text-red-700" title={`Falta até esta etapa: ${l.docsFaltando}`}>
                         {l.faltaDocs?.length ? <><strong>Falta anexar:</strong> {l.faltaDocs.join(", ")}</> : null}
                         {l.faltaDocs?.length && l.faltaAssinaturas?.length ? <br /> : null}
                         {l.faltaAssinaturas?.length ? <><strong>Falta assinar:</strong> {l.faltaAssinaturas.join(", ")}</> : null}
@@ -131,9 +132,9 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
                       <span className={`block text-xs ${l.arrecadada ? "text-emerald-700" : "text-amber-700"}`}>{l.arrecadada ? "Arrecadada" : "Não arrecadada"}</span>
                     )}
                   </td>
-                  <td className="min-w-40 max-w-56">{l.empresa}</td>
+                  <td className="min-w-32 max-w-52">{l.empresa}</td>
                   {!mapas && <>
-                    <td className="whitespace-nowrap text-right tabular-nums">{l.valor}</td>
+                    <td className="whitespace-nowrap text-right text-[13px] tabular-nums">{l.valor}</td>
                     <td className="whitespace-nowrap">{l.oc}</td>
                     <td className="whitespace-nowrap"><CampoIdPa id={l.id} numero={l.numero} valor={l.idPa} editavel={l.editaIdPa} exigido={l.exigeIdPa} /></td>
                   </>}
@@ -145,7 +146,7 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
                     {l.farol && <span className={`mr-2 inline-block h-2.5 w-2.5 rounded-full ${COR[l.farol]}`} />}
                     {l.dias}
                   </td>
-                  <td className="max-w-md text-xs text-slate-600">
+                  <td className="min-w-40 max-w-xs text-xs text-slate-600">
                     {l.obs && <span className="line-clamp-2" title={l.obs}>{l.obs}</span>}
                     {l.obsOc && <span className="block text-slate-400">OC: {l.obsOc}</span>}
                     <span className={l.obs || l.obsOc ? "mt-1.5 block" : "block"}><ComentariosNota id={l.id} numero={l.numero} total={l.comentarios} /></span>
@@ -157,7 +158,8 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
         </div>
       </div>
 
-      <div className="cartao sticky bottom-3 space-y-3 p-3">
+      {/* barra de ações: compacta, e fixa no rodapé só quando há NF selecionada (assim não cobre a tabela à toa) */}
+      <div className={`cartao space-y-2 p-2.5 ${sel.size ? "sticky bottom-3 z-20 shadow-lg ring-1 ring-marinha/20" : ""}`}>
         {reprovando && (
           <div className="grid gap-3 rounded-lg bg-red-50 p-3 sm:grid-cols-2">
             <label className="text-sm">
@@ -175,10 +177,11 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
             <p className="text-xs text-red-700 sm:col-span-2">Descreva o motivo da reprovação no campo de observação abaixo e confirme.</p>
           </div>
         )}
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="min-w-64 flex-1">
-            <span className="rotulo">Observação {reprovando ? "(obrigatória)" : "(opcional)"}</span>
-            <input className="campo" value={obs} maxLength={2000} onChange={(e) => setObs(e.target.value)} placeholder="Será registrada no histórico das NF selecionadas" />
+        <div className="flex flex-wrap items-center gap-2 [&_button]:h-9 [&_button]:px-3 [&_button]:text-sm">
+          <label className="min-w-56 flex-1">
+            <span className="sr-only">Observação {reprovando ? "(obrigatória)" : "(opcional)"}</span>
+            <input className="campo h-9" value={obs} maxLength={2000} onChange={(e) => setObs(e.target.value)}
+              placeholder={reprovando ? "Motivo da reprovação (obrigatório)" : `Observação (opcional)${sel.size ? ` · ${sel.size} NF selecionada(s)` : " · selecione as NF na lista"}`} />
           </label>
           {reprovando ? (
             <>

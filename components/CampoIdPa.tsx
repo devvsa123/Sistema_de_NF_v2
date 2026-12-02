@@ -32,7 +32,7 @@ export function CampoIdPa({ id, numero, valor, editavel, exigido }: { id: number
 
   const falta = exigido && !salvo;
   return (
-    <div className="w-32">
+    <div className="w-28">
       <input
         value={texto} onChange={(e) => { setTexto(e.target.value); setErro(""); }} onBlur={salvar}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); } if (e.key === "Escape") setTexto(salvo); }}
