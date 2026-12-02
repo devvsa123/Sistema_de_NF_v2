@@ -17,7 +17,8 @@ export default async function DocsRecebimento({ params, searchParams }: PageProp
   const sp = await searchParams;
   const [nota, etapas] = await Promise.all([obterNota(u, id), etapasAtivas()]);
   if (!nota) notFound();
-  if (!podeEmitirRecebimento(u, etapas, nota)) redirect(linkNota(id, destinoVolta(sp.volta)?.href));
+  const { liberacoesPorPrioridade } = await import("@/lib/prioridades");
+  if (!podeEmitirRecebimento(u, etapas, nota, (await liberacoesPorPrioridade(u, nota.id)).etapas)) redirect(linkNota(id, destinoVolta(sp.volta)?.href));
   const registros = await docsDaNota(id);
   const emitido = Number(sp.emitido) || null;
   const hoje = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });

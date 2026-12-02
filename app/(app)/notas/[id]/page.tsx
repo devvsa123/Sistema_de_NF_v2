@@ -13,7 +13,7 @@ import { DocumentosNota } from "@/components/DocumentosNota";
 import { podeEscolherModalidade } from "@/lib/documentos";
 import { PacoteFinal } from "@/components/PacoteFinal";
 import { PrioridadesNota } from "@/components/Prioridades";
-import { prioridadesDaNota } from "@/lib/prioridades";
+import { liberacoesPorPrioridade, prioridadesDaNota } from "@/lib/prioridades";
 import { previsaoDaNota } from "@/lib/previsao";
 import { sql } from "@/lib/db";
 import { AmostragemPericia } from "@/components/AmostragemPericia";
@@ -62,7 +62,9 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
   const [agendada] = await sql<{ id: number; codigo: string; mensagens: number }[]>`
     select a.id, a.codigo, (select count(*)::int from agendamento_eventos m where m.agendamento_id = a.id and m.mensagem) as mensagens
     from agendamentos a where a.nota_id = ${nota.id} order by a.id desc limit 1`;
-  const recebedor = !mapa && podeEmitirRecebimento(u, etapas, nota);
+  // prioridade de documento aberta para o setor do usuário: volta a poder emitir/anexar/substituir os documentos pedidos
+  const liberacao = interno && !mapa ? await liberacoesPorPrioridade(u, nota.id) : { etapas: [], tipos: [], pedidos: [] };
+  const recebedor = !mapa && podeEmitirRecebimento(u, etapas, nota, liberacao.etapas);
   const minuta = !mapa && podeMinutaTav(u, etapas, nota);
 
   // Tempo em cada etapa, a partir do histórico de movimentações
@@ -260,7 +262,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
 
       {interno && !mapa && <PrioridadesNota nota={nota} admin={u.papel === "admin"} />}
       {pacoteFinal && <PacoteFinal notaId={nota.id} numero={nota.numero} empresa={nota.emit_nome} obrigatorio={await exigePacoteFinal()} />}
-      {interno && <DocumentosNota nota={nota} podeAnexar={u.papel === "admin" || (u.papel === "interno" && nota.status !== "finalizada")} ehAdmin={u.papel === "admin"} usuarioId={u.id} escolheModalidade={podeEscolherModalidade(u, etapas)} />}
+      {interno && <DocumentosNota nota={nota} podeAnexar={u.papel === "admin" || (u.papel === "interno" && nota.status !== "finalizada")} ehAdmin={u.papel === "admin"} usuarioId={u.id} escolheModalidade={podeEscolherModalidade(u, etapas)} liberacao={liberacao} />}
 
       {(recebedor || docsReceb.length > 0) && (
         <div className="cartao flex flex-wrap items-start justify-between gap-4 p-5">

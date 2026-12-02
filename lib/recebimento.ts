@@ -81,9 +81,10 @@ export type VolumeRecebido = { ref: string; n: number; item: string; esperado: n
 
 /** Usuários das etapas marcadas (Pré Recebimento e Contagem), somente enquanto a NF está numa delas. */
 /** Usuários das etapas marcadas e o administrador geral, sempre com a NF numa dessas etapas. */
-export function podeEmitirRecebimento(u: Usuario, etapas: Etapa[], nota: { status: string; etapa_id: number | null }) {
+/** `liberadas`: etapas do usuário com prioridade de documento aberta nesta NF (emite mesmo com a NF já em outra etapa). */
+export function podeEmitirRecebimento(u: Usuario, etapas: Etapa[], nota: { status: string; etapa_id: number | null }, liberadas: number[] = []) {
   if ((u.papel !== "interno" && u.papel !== "admin") || nota.status !== "em_tramite") return false;
-  return etapasDoUsuario(u, etapas).some((e) => e.emite_docs_recebimento && e.id === nota.etapa_id);
+  return etapasDoUsuario(u, etapas).some((e) => e.emite_docs_recebimento && (e.id === nota.etapa_id || liberadas.includes(e.id)));
 }
 
 export type DocRecebimento = "tav" | "checklist";

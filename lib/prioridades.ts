@@ -263,3 +263,18 @@ export async function ordemPrioridade(documentoId: number, campo: string, campos
   if (!antes.length) return null;
   return `Há pedido prioritário do administrador neste documento e as assinaturas seguem a ordem do trâmite: falta antes ${antes.map((p) => `${p.rotulo.replace(/^Assinar /, "")} (${p.etapa})`).join(", ")}.`;
 }
+
+/**
+ * Prioridade de documento aberta para um setor do usuário: enquanto ela não for atendida, esse setor volta a poder
+ * cuidar dos documentos pedidos mesmo com a NF já em outra etapa — anexar, substituir (remover o anterior) e emitir de
+ * novo (ex.: TAV e Check-list no Pré-Recebimento). Valem o tipo pedido e os documentos que a etapa do setor exige.
+ */
+export async function liberacoesPorPrioridade(u: Usuario, notaId: number): Promise<{ etapas: number[]; tipos: number[]; pedidos: string[] }> {
+  if (u.papel !== "interno" || !u.etapas.length) return { etapas: [], tipos: [], pedidos: [] };
+  const abertas = (await conferir([notaId])).filter((p) => p.tipo === "documento" && u.etapas.includes(p.etapa_id));
+  if (!abertas.length) return { etapas: [], tipos: [], pedidos: [] };
+  const etapas = [...new Set(abertas.map((p) => p.etapa_id))];
+  const regras = await sql<{ tipo_id: number }[]>`select tipo_id from etapa_documentos where etapa_id in ${sql(etapas)}`;
+  const tipos = [...new Set([...abertas.map((p) => p.tipo_documento_id!).filter(Boolean), ...regras.map((r) => r.tipo_id)])];
+  return { etapas, tipos, pedidos: abertas.map((p) => `${p.rotulo} (${p.etapa})`) };
+}

@@ -162,7 +162,13 @@ export async function removerDocumento(u: Usuario, id: number, motivo: string) {
     const [d] = await tx`select d.nota_id, d.nome_arquivo, d.enviado_por, t.nome as tipo from documentos d join tipos_documento t on t.id = d.tipo_id
                          where d.id = ${id} and d.removido_em is null for update`;
     if (!d) throw new Error("Documento não encontrado.");
-    if (u.papel !== "admin" && d.enviado_por !== u.id) throw new Error("Só quem enviou o documento (ou o administrador) pode removê-lo.");
+    if (u.papel !== "admin" && d.enviado_por !== u.id) {
+      // prioridade de documento aberta para o setor do usuário: pode substituir os documentos pedidos
+      const { liberacoesPorPrioridade } = await import("./prioridades");
+      const [tp] = await tx`select tipo_id from documentos where id = ${id}`;
+      const lib = await liberacoesPorPrioridade(u, d.nota_id as number);
+      if (!lib.tipos.includes(tp.tipo_id as number)) throw new Error("Só quem enviou o documento (ou o administrador) pode removê-lo. Com uma prioridade do administrador aberta para o seu setor, os documentos pedidos também podem ser substituídos.");
+    }
     await tx`update documentos set removido_em = now(), removido_por_nome = ${u.nome}, motivo_remocao = ${motivo.trim().slice(0, 500)} where id = ${id}`;
     await registrarEvento(tx, { nota_id: d.nota_id, tipo: "documento", usuario: u, texto: `${d.tipo} removido: ${d.nome_arquivo}. Motivo: ${motivo.trim()}` });
     return d.nota_id as number;

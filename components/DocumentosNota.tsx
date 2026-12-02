@@ -24,10 +24,11 @@ function SeloAssinatura({ a }: { a: Assinatura }) {
 }
 
 /** Quadro "Documentos da NF" na página da nota. */
-export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, escolheModalidade }: {
+export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, escolheModalidade, liberacao }: {
   nota: { id: number; numero: string; status: string; etapa_id: number | null; etapa_nome: string | null }; podeAnexar: boolean; ehAdmin: boolean; usuarioId: number;
-  escolheModalidade?: boolean;
+  escolheModalidade?: boolean; liberacao?: { tipos: number[]; pedidos: string[] };
 }) {
+  const liberados = new Set(liberacao?.tipos ?? []);
   const [docs, tipos, check] = await Promise.all([documentosDaNota(nota.id), tiposDocumento(), checklistDaNota(nota)]);
   const pendentesAtual = new Set(check.etapas.filter((e) => e.atual).flatMap((e) => e.itens.filter((x) => !x.ok).map((x) => x.tipo)));
   const porTipo = new Map<string, Documento[]>();
@@ -43,6 +44,12 @@ export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, esc
         </div>
       </div>
 
+      {!!liberacao?.pedidos.length && (
+        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
+          ⚡ <strong>Pedido do administrador para o seu setor:</strong> {liberacao.pedidos.join("; ")}. Enquanto o pedido estiver aberto, você pode anexar,
+          substituir (remover o anterior) e emitir de novo os documentos do seu setor nesta NF, mesmo com ela em outra etapa.
+        </p>
+      )}
       <ChecklistNota c={check} notaId={nota.id} escolhe={!!escolheModalidade && nota.status === "em_tramite"} />
 
       {!docs.length ? <p className="mt-3 text-sm text-slate-500">Nenhum documento anexado.</p> : (
@@ -68,7 +75,7 @@ export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, esc
                     </div>
                     {!d.arquivo_excluido_em && <div className="flex items-center gap-3 text-xs">
                       <a href={`/api/documentos/${d.id}?baixar=1`} className="font-medium text-marinha hover:underline">Baixar</a>
-                      {(ehAdmin || d.enviado_por === usuarioId) && (
+                      {(ehAdmin || d.enviado_por === usuarioId || liberados.has(d.tipo_id)) && (
                         <details className="relative">
                           <summary className="cursor-pointer list-none font-medium text-red-700 hover:underline">Remover</summary>
                           <div className="absolute right-0 z-10 mt-1 w-72 rounded-lg border border-slate-200 bg-white p-3 shadow-lg">
@@ -90,7 +97,7 @@ export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, esc
 
       {podeAnexar && (
         <div className="mt-4 border-t border-slate-100 pt-4">
-          <EnviarDocumento id={nota.id} tipos={tipos.map((t) => ({ id: t.id, nome: t.nome, exige: t.exige_assinatura, pendente: pendentesAtual.has(t.nome) }))} />
+          <EnviarDocumento id={nota.id} tipos={tipos.map((t) => ({ id: t.id, nome: t.nome, exige: t.exige_assinatura, pendente: pendentesAtual.has(t.nome) || liberados.has(t.id) }))} />
           {!armazenamentoExterno() && <p className="mt-2 text-[11px] text-slate-400">Arquivos guardados no banco de dados (armazenamento externo ainda não configurado).</p>}
         </div>
       )}

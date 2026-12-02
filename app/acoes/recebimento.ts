@@ -15,7 +15,8 @@ export async function acaoEmitirRecebimento(_: Estado, f: FormData): Promise<Est
   const id = Number(f.get("id"));
   const nota = await obterNota(u, id);
   if (!nota) return { erro: "NF não encontrada." };
-  if (!podeEmitirRecebimento(u, await etapasAtivas(), nota))
+  const { liberacoesPorPrioridade } = await import("@/lib/prioridades");
+  if (!podeEmitirRecebimento(u, await etapasAtivas(), nota, (await liberacoesPorPrioridade(u, nota.id)).etapas))
     return { erro: "Os documentos do Recebimento só podem ser emitidos pelo Recebimento enquanto a NF estiver em Pré Recebimento ou Contagem." };
   const d: DadosRecebimento = {
     numero_tav: campo(f, "numero_tav"), data_recebimento: campo(f, "data_recebimento"), id_pa: campo(f, "id_pa"), lote: campo(f, "lote"),
