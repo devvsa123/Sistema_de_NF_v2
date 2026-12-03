@@ -3,13 +3,14 @@ import { complementosDe, faltasDaNota, mesmaNF } from "@/lib/complemento";
 import { podeCadastrar, type Usuario } from "@/lib/auth";
 import { dataHora, moeda, numero, situacao } from "@/lib/format";
 import { FormAcao } from "./FormAcao";
-import { acaoEntregaFalta, acaoVincularComplemento } from "@/app/acoes/complemento";
+import { acaoEntregaFalta, acaoItensDoComplemento, acaoVincularComplemento } from "@/app/acoes/complemento";
 
 /**
  * Página da NF: a falta (NF Parcial) e a entrega dela. Quem cadastra NF registra a entrega da falta a partir daqui
  * (novo trâmite vinculado, só com o que faltava), em vez de cadastrar a mesma NF de novo.
  */
-export async function EntregaFalta({ nota, u }: { nota: { id: number; numero: string; parcial: boolean; complemento_de: number | null; status: string }; u: Usuario }) {
+export async function EntregaFalta({ nota, u }: { nota: { id: number; numero: string; parcial: boolean; complemento_de: number | null; status: string; itens?: unknown[] | null }; u: Usuario }) {
+  if (nota.complemento_de) return <ItensDoComplemento nota={nota} u={u} />;
   const [faltas, complementos, outros] = await Promise.all([
     nota.parcial ? faltasDaNota(nota.id) : Promise.resolve([]), complementosDe(nota.id), u.papel === "admin" ? mesmaNF(nota.id) : Promise.resolve([]),
   ]);
@@ -57,6 +58,29 @@ export async function EntregaFalta({ nota, u }: { nota: { id: number; numero: st
           ))}
         </div>
       )}
+    </section>
+  );
+}
+
+/** Página da entrega da falta: traz da NF original os itens (as quantidades que faltaram ou, sem elas, todos os itens). */
+async function ItensDoComplemento({ nota, u }: { nota: { id: number; numero: string; complemento_de: number | null; status: string; itens?: unknown[] | null }; u: Usuario }) {
+  if (u.papel !== "admin" && !podeCadastrar(u)) return null;
+  if (!["em_tramite", "reprovada", "aguardando_entrega"].includes(nota.status)) return null;
+  const faltas = await faltasDaNota(nota.complemento_de!);
+  const temItens = (nota.itens?.length ?? 0) > 0;
+  return (
+    <section className={`cartao border-l-4 p-5 ${temItens ? "border-l-slate-300" : "border-l-orange-500"}`} id="falta">
+      <h2 className="text-[15px] font-semibold text-slate-900">Itens da entrega da falta</h2>
+      <p className="mt-0.5 text-sm text-slate-600">
+        {temItens ? `Este registro tem ${nota.itens!.length} item(ns). ` : "Este registro ainda não tem os itens da NF. "}
+        {faltas.length
+          ? `Pelo Check-list da NF original faltaram ${faltas.length} item(ns): ${faltas.map((f) => `item ${f.n} (${numero(f.falta, Number.isInteger(f.falta) ? 0 : 2)} ${f.un})`).join(", ")}.`
+          : "A NF original não tem a falta registrada no Check-list: serão trazidos todos os itens dela, para o TAV e o Check-list registrarem o que de fato chegou."}
+      </p>
+      <FormAcao acao={acaoItensDoComplemento} botao={temItens ? "Trazer de novo os itens da NF original" : "Trazer os itens da NF original"} classeBotao={temItens ? "botao-sec h-9 px-3 text-sm" : "botao h-9 text-sm"} className="mt-3"
+        confirmar={temItens ? "Substituir os itens deste registro pelos da NF original? O TAV e o Check-list já emitidos não mudam." : "Trazer os itens da NF original para este registro?"}>
+        <input type="hidden" name="id" value={nota.id} />
+      </FormAcao>
     </section>
   );
 }

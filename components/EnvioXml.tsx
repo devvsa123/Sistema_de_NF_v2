@@ -8,7 +8,7 @@ import { descreverMotivo, NOME_TIPO_NF, type TipoNF } from "@/lib/tipo-nf";
 
 type Previa = {
   chave: string; numero: string; serie: string; emit_cnpj: string; emit_nome: string; valor: number; data_emissao: string | null;
-  oc: string; empenho: string; itens: number; existente: { id: number; tem_xml: boolean; fonte: string | null; oc: string | null } | null; bloqueio: string | null;
+  oc: string; empenho: string; itens: number; existente: { id: number; tem_xml: boolean; fonte: string | null; oc: string | null; complemento_de: number | null } | null; bloqueio: string | null;
   tipo: TipoNF; motivo: string; origem: "xml" | "pdf" | "danfe";
 };
 type Item = {
@@ -106,7 +106,9 @@ export function EnvioXml() {
                   </p>
                 )}
                 {it.previa.existente && it.estado === "pronto" && (
-                  <p className="mt-1 text-xs font-medium text-amber-700">NF já cadastrada — os dados deste arquivo serão anexados a ela, sem alterar a tramitação.</p>
+                  <p className="mt-1 text-xs font-medium text-amber-700">{it.previa.existente.complemento_de
+                    ? `NF já cadastrada, com uma entrega da falta em trâmite (registro nº ${it.previa.existente.id}) — os dados deste arquivo vão para a entrega da falta, com os itens que faltaram na NF original (ou todos, se a falta não estiver no Check-list), sem alterar a tramitação.`
+                    : "NF já cadastrada — os dados deste arquivo serão anexados a ela, sem alterar a tramitação."}</p>
                 )}
                 {(it.estado === "pronto" || it.estado === "enviando") && (
                   <div className="mt-2 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">

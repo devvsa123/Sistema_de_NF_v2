@@ -178,7 +178,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
         {nota.chave && <p className="mt-3 break-all font-mono text-xs text-slate-400">Chave: {nota.chave}</p>}
         {nota.complemento_de && (
           <p className="mt-3 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-900 ring-1 ring-orange-200">
-            📦 <strong>Complemento de falta:</strong> este trâmite é a entrega do que faltou na <Link href={`/notas/${nota.complemento_de}#falta`} className="font-semibold underline">NF {nota.numero} original</Link>. Os itens e o valor são só os da falta.
+            📦 <strong>Complemento de falta:</strong> este trâmite é a entrega do que faltou na <Link href={`/notas/${nota.complemento_de}#falta`} className="font-semibold underline">NF {nota.numero} original</Link>. Os itens são as quantidades que faltaram (ou todos os itens da NF, quando a falta não foi registrada no Check-list).
           </p>
         )}
         {nota.status === "aguardando_entrega" && (

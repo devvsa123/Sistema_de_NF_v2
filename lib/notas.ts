@@ -193,7 +193,7 @@ async function etapaInicial(sobMedida: boolean) {
 export type Documento = { tipo: "xml" | "pdf"; conteudo: string }; // PDF vem em base64
 export type Origem = "xml" | "pdf" | "danfe";
 export type PreviaXml = {
-  nf: NFLida; existente: { id: number; tem_xml: boolean; fonte: string | null; oc: string | null } | null; bloqueio: string | null;
+  nf: NFLida; existente: { id: number; tem_xml: boolean; fonte: string | null; oc: string | null; complemento_de: number | null } | null; bloqueio: string | null;
   tipo: TipoNF; motivo: string; origem: Origem;
 };
 
@@ -215,9 +215,15 @@ async function lerPdf(bytes: Uint8Array): Promise<{ nf: NFLida; origem: Origem }
 /** Lê o XML da NF-e, a DANFE em PDF ou o PDF da consulta do Portal da NF-e e verifica se a nota já existe. */
 export async function analisarDocumento(doc: Documento): Promise<PreviaXml> {
   const { nf, origem } = doc.tipo === "pdf" ? await lerPdf(new Uint8Array(Buffer.from(doc.conteudo, "base64"))) : { nf: lerNFe(doc.conteudo), origem: "xml" as const };
-  const [existente] = await sql`select id, tem_xml, fonte, oc from notas where chave = ${nf.chave}
-                                order by (status in ('em_tramite','reprovada')) desc, id desc limit 1`;
-  const e = (existente as PreviaXml["existente"]) ?? null;
+  // registros desta NF: pela chave ou, se cadastrada à mão sem chave, pelo número + empresa
+  const registros = await sql<(NonNullable<PreviaXml["existente"]> & { status: string })[]>`
+    select id, tem_xml, fonte, oc, complemento_de, status from notas
+    where chave = ${nf.chave} or (categoria = 'nf' and emit_cnpj = ${nf.emit_cnpj} and ltrim(numero, '0') = ${nf.numero.replace(/^0+/, "")})
+    order by (status in ('em_tramite','reprovada','aguardando_entrega')) desc, id desc`;
+  // entrega da falta (complemento) em trâmite ainda sem os dados da NF-e: o arquivo vai para ela
+  const complemento = registros.find((r) => r.complemento_de && ["em_tramite", "reprovada", "aguardando_entrega"].includes(r.status) && !r.tem_xml && !r.fonte);
+  const achado = complemento ?? registros.find((r) => !r.complemento_de) ?? registros[0];
+  const e: PreviaXml["existente"] = achado ? { id: achado.id, tem_xml: achado.tem_xml, fonte: achado.fonte, oc: achado.oc, complemento_de: achado.complemento_de } : null;
   const dica = " Se for a entrega de uma falta, abra a NF original e use “Registrar entrega da falta”.";
   const bloqueio = !e ? null
     : e.tem_xml ? `NF ${nf.numero} já está cadastrada com XML.${dica}`
@@ -240,6 +246,7 @@ export async function cadastrarPorDocumento(u: Usuario, doc: Documento, op: { oc
   if (!oc) throw new Error(`NF ${nf.numero}: a nota não traz o número da OC. Digite a OC para cadastrar.`);
   const busca = textoBusca({ ...nf, oc });
 
+  if (existente?.complemento_de) return anexarNoComplemento(u, existente, nf, xml, origem, oc, busca, tipoNf, motivo);
   if (existente) {
     await sql.begin(async (tx) => {
       await tx`update notas set serie = ${nf.serie}, data_emissao = ${nf.data_emissao}, natureza = ${nf.natureza}, empenho = coalesce(${nf.empenho || null}, empenho),
@@ -272,6 +279,35 @@ export async function cadastrarPorDocumento(u: Usuario, doc: Documento, op: { oc
     return n.id as number;
   });
   return { id, numero: nf.numero, anexado: false, chave: nf.chave, origem };
+}
+
+/**
+ * XML/DANFE enviado para uma NF que tem entrega da falta (complemento) sem os dados da NF-e: os dados vão para o complemento,
+ * com os itens da falta (ou todos, sem o Check-list com a falta); a NF original também recebe os dados, se ainda não os tiver.
+ */
+async function anexarNoComplemento(u: Usuario, c: NonNullable<PreviaXml["existente"]>, nf: NFLida, xml: string | null, origem: Origem, oc: string, busca: string, tipoNf: TipoNF, motivo: string) {
+  const original = c.complemento_de!;
+  const { itensParaComplemento } = await import("./complemento");
+  const [o] = await sql`select tem_xml, fonte, itens from notas where id = ${original}`;
+  const originalSemDados = o && !o.tem_xml && !o.fonte;
+  const r = await itensParaComplemento(original, nf.itens);
+  const descr = xml ? "XML da NF-e anexado" : origem === "danfe" ? "Dados da NF-e anexados (lidos do PDF da DANFE)" : "Dados da NF-e anexados (PDF da consulta no Portal da NF-e)";
+  await sql.begin(async (tx) => {
+    await tx`update notas set chave = ${nf.chave}, serie = ${nf.serie}, data_emissao = ${nf.data_emissao}, natureza = ${nf.natureza}, empenho = coalesce(${nf.empenho || null}, empenho),
+               tipo_nf = ${tipoNf}, tipo_nf_motivo = ${motivo}, oc = coalesce(oc, ${oc}), dados = ${tx.json(nf.dados as never)}, itens = ${tx.json(r.itens as never)},
+               valor = coalesce(${r.valor}, valor), tem_xml = ${!!xml}, fonte = ${origem}, busca = ${busca} || ' ' || coalesce(oc, '') where id = ${c.id}`;
+    if (xml) await tx`insert into nota_xml (nota_id, xml, enviado_por) values (${c.id}, ${xml}, ${u.id})`;
+    await registrarEvento(tx, { nota_id: c.id, tipo: "xml", usuario: u, texto: `${descr} (entrega da falta). Itens: ${r.desc}.${r.modo === "inteira" ? " O TAV e o Check-list registram o que de fato chegou." : ""}` });
+    if (originalSemDados) {
+      await tx`update notas set chave = coalesce(chave, ${nf.chave}), serie = ${nf.serie}, data_emissao = ${nf.data_emissao}, natureza = ${nf.natureza},
+                 empenho = coalesce(${nf.empenho || null}, empenho), oc = coalesce(oc, ${oc}), dados = ${tx.json(nf.dados as never)},
+                 itens = ${(o.itens as unknown[] | null)?.length ? tx.json(o.itens as never) : tx.json(nf.itens as never)}, tem_xml = ${!!xml}, fonte = ${origem},
+                 busca = ${busca} || ' ' || coalesce(oc, '') where id = ${original}`;
+      if (xml) await tx`insert into nota_xml (nota_id, xml, enviado_por) values (${original}, ${xml}, ${u.id})`;
+      await registrarEvento(tx, { nota_id: original, tipo: "xml", usuario: u, texto: `${descr} (junto com a entrega da falta, registro nº ${c.id})` });
+    }
+  });
+  return { id: c.id, numero: nf.numero, anexado: true, chave: nf.chave, origem };
 }
 
 /** Cadastro manual (documentos sem XML). */
