@@ -29,7 +29,7 @@ body {
   .tabela tbody tr:hover { @apply bg-slate-50/70; }
   /* cabeçalho fixo quando a tabela rola dentro do quadro (filas) */
   .tabela-fixa thead th { @apply sticky top-0 z-10 bg-slate-50; }
-  .tabela-fixa th, .tabela-fixa td { @apply px-2.5; }
+  .tabela-fixa th, .tabela-fixa td { @apply px-2; }
   .titulo { @apply text-2xl font-semibold tracking-tight text-slate-900; }
   .subtitulo { @apply mt-1 text-sm text-slate-500; }
   .secao { @apply text-sm font-semibold text-slate-900; }

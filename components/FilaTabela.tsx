@@ -13,6 +13,7 @@ import { BotaoDocumentos } from "./DocumentosProcesso";
 export type LinhaFila = {
   id: number; numero: string; empresa: string; valor: string; oc: string; dias: string; farol: "verde" | "amarelo" | "vermelho" | null;
   obs: string; comentarios: number; docs: number; docsFaltando: string; faltaDocs?: string[]; faltaAssinaturas?: string[]; sobMedida: boolean; servico: boolean; parcial?: boolean; parcialMotivo?: string; pendenciasAdmin?: string[]; complemento?: boolean; reprovacao: string; idPa: string; editaIdPa: boolean; exigeIdPa: boolean; obsOc: string; arrecadada: boolean; recebida: string; total: string; situacao?: string;
+  caixas?: { n: number; fonte: "cxp" | "nf"; parcial: boolean; detalhe: string } | null; // total de caixas da NF (padrão do estoque ou volumes da NF)
 };
 export type BotaoFila = { acao: Acao; rotulo: string; estilo?: "principal" | "sec" | "perigo" };
 
@@ -33,6 +34,9 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
     return t ? linhas.filter((l) => `${l.numero} ${l.empresa} ${l.oc}`.toLowerCase().includes(t)) : linhas;
   }, [linhas, filtro]);
   const todasMarcadas = visiveis.length > 0 && visiveis.every((l) => sel.has(l.id));
+  // total de caixas das NF selecionadas (ou das que estão à vista), para montar as filas de contagem
+  const somaCaixas = (ls: LinhaFila[]) => ({ n: ls.reduce((s, l) => s + (l.caixas?.n ?? 0), 0), incompleto: ls.some((l) => !l.caixas || l.caixas.parcial) });
+  const caixasResumo = mapas ? null : somaCaixas(sel.size ? linhas.filter((l) => sel.has(l.id)) : visiveis);
 
   function alternar(id: number) {
     setSel((s) => {
@@ -89,6 +93,11 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-3 py-2">
           <input className="campo max-w-xs" placeholder={mapas ? "Filtrar por número do mapa ou CAM…" : "Filtrar por número, empresa ou OC…"} value={filtro} onChange={(e) => setFiltro(e.target.value)} />
           <span className="text-sm text-slate-500">{sel.size ? `${sel.size} selecionada(s)` : `${visiveis.length} nota(s)`}</span>
+          {caixasResumo && caixasResumo.n > 0 && (
+            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-sm font-semibold text-amber-900 ring-1 ring-amber-200" title={caixasResumo.incompleto ? "Algumas NF não têm o total de caixas conhecido (sem caixa-padrão no estoque nem volumes na NF): o total real é maior." : "Soma das caixas das NF"}>
+              📦 {caixasResumo.n.toLocaleString("pt-BR")}{caixasResumo.incompleto ? "+" : ""} caixa(s){sel.size ? " nas selecionadas" : ""}
+            </span>
+          )}
         </div>
         {/* a tabela rola dentro do quadro: as barras de rolagem (lateral e vertical) ficam sempre à vista, e o cabeçalho fica fixo */}
         <div className="max-h-[calc(100vh-10rem)] min-h-72 overflow-auto">
@@ -101,14 +110,14 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
                     onChange={() => setSel(todasMarcadas ? new Set() : new Set(visiveis.map((l) => l.id)))}
                   />
                 </th>
-                {mapas ? <><th>Mapa</th><th>CAM</th></> : <><th>NF</th><th>Empresa</th><th className="text-right">Valor</th><th>OC</th><th>ID de PA</th></>}<th title="A fila segue a ordem de chegada da NF ao depósito">Chegada</th><th>Na etapa há</th><th>Observações</th>
+                {mapas ? <><th>Mapa</th><th>CAM</th></> : <><th>NF</th><th>Empresa</th><th className="text-right">Valor</th><th>OC</th><th className="text-right" title="Total de caixas da NF: pelo padrão do estoque (CXP de cada item) ou, sem ele, pelos volumes informados na NF">Cx.</th><th>ID de PA</th></>}<th title="A fila segue a ordem de chegada da NF ao depósito">Chegada</th><th>Na etapa há</th><th>Observações</th>
               </tr>
             </thead>
             <tbody>
               {visiveis.map((l) => (
                 <tr key={l.id} className={sel.has(l.id) ? "!bg-blue-50" : l.reprovacao ? "bg-red-50 shadow-[inset_4px_0_0_#dc2626]" : l.parcial ? "bg-orange-50/70 shadow-[inset_3px_0_0_#f97316]" : l.sobMedida ? "bg-violet-50/70 shadow-[inset_3px_0_0_#7c3aed]" : ""}>
                   <td><input type="checkbox" aria-label={`Selecionar NF ${l.numero}`} checked={sel.has(l.id)} onChange={() => alternar(l.id)} /></td>
-                  <td className="min-w-48">
+                  <td className="min-w-44">
                     <Link href={linkNota(l.id, volta)} className="font-semibold text-marinha hover:underline">{l.numero}</Link>
                     {l.reprovacao && <span title="A perícia indicou reprovação; aguarda a resolução do Diretor" className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">{l.reprovacao === "tecnica" ? "Reprovação indicada" : "Reprovada na perícia"}</span>}
                     {l.complemento && <span title="Entrega da falta de uma NF recebida a menor: só as quantidades que faltavam" className="ml-2 rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">Complemento de falta</span>}
@@ -137,6 +146,9 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
                   {!mapas && <>
                     <td className="whitespace-nowrap text-right text-[13px] tabular-nums">{l.valor}</td>
                     <td className="whitespace-nowrap">{l.oc}</td>
+                    <td className="whitespace-nowrap text-right tabular-nums" title={l.caixas?.detalhe ?? "Sem caixa-padrão no estoque e sem volumes informados na NF"}>
+                      {l.caixas ? <><strong className="text-slate-800">{l.caixas.n.toLocaleString("pt-BR")}{l.caixas.parcial ? "+" : ""}</strong>{l.caixas.fonte === "nf" && <span className="block text-[10px] text-slate-400">vol. NF</span>}</> : <span className="text-slate-300">—</span>}
+                    </td>
                     <td className="whitespace-nowrap"><CampoIdPa id={l.id} numero={l.numero} valor={l.idPa} editavel={l.editaIdPa} exigido={l.exigeIdPa} /></td>
                   </>}
                   <td className="whitespace-nowrap">

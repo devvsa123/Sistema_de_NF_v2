@@ -13,6 +13,7 @@ import { categoriaValida, contagemFilas, fila } from "@/lib/notas";
 import { dias, farol, moeda, data } from "@/lib/format";
 import { podeEmitirLaudo } from "@/lib/laudo";
 import { FilaTabela, type BotaoFila, type LinhaFila } from "@/components/FilaTabela";
+import { caixasDasNotas, type CaixasNF } from "@/lib/caixas";
 import { Indicador, Vazio, Cabecalho } from "@/components/ui";
 
 export default async function MinhaFila({ searchParams }: PageProps<"/">) {
@@ -87,7 +88,10 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
 
   // o que falta até a etapa atual (documentos e assinaturas), acumulado das etapas anteriores
   const pend = mapa ? new Map<number, PendenciaFila>() : await pendenciasAteAgora(notas);
+  // total de caixas de cada NF (padrão do estoque ou volumes da NF), para montar as filas de contagem
+  const caixas = mapa ? new Map<number, CaixasNF>() : await caixasDasNotas(notas.map((n) => n.id));
   const linhas: LinhaFila[] = notas.map((n) => ({
+    caixas: caixas.get(n.id) ?? null,
     id: n.id, numero: n.numero, empresa: n.emit_nome, valor: moeda(n.valor), oc: n.oc ?? "", recebida: data(n.recebida_em), total: dias(n.dias_total),
     dias: aba.chave === "armazenar" ? dias(n.dias_arrecadada) : dias(n.dias_etapa),
     farol: prazo !== null ? farol(Number(n.dias_etapa), prazo) : null,
