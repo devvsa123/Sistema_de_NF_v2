@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { exigirUsuario } from "@/lib/auth";
 import {
   agendaDoDeposito, configAgendamento, dataBR, mensagensDoAgendamento, obterAgendamento, podeAnalisarAgendamento, podeReceberAgendamento,
-  vagasParaFornecedor, type ArquivoAg, type TipoArquivo,
+  vagasParaFornecedor, termosExigidos, TERMOS, type ArquivoAg, type TipoArquivo,
 } from "@/lib/agendamento";
 import { Voltar } from "@/components/ui";
 import { SeloAgendamento } from "@/components/SeloAgendamento";
@@ -11,6 +11,7 @@ import { FormAcao } from "@/components/FormAcao";
 import { EnviarPdfAgendamento } from "@/components/EnviarPdfAgendamento";
 import { AnaliseAgendamento, ChegadaAgendamento } from "@/components/AgendamentoAcoes";
 import { ChatAgendamento } from "@/components/ChatAgendamento";
+import { SemLaudo } from "@/components/SemLaudo";
 import { acaoCancelarAgendamento, acaoEnviarAgendamento, acaoExcluirAgendamento } from "@/app/acoes/agendamento";
 import { cnpj, dataHora, moeda, numero } from "@/lib/format";
 
@@ -57,17 +58,20 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
   const hoje = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
   // janelas: o fornecedor escolhe entre as vagas; o Depósito vê todas as janelas (pode encaixar acima da capacidade)
-  const vagas = editavel ? await vagasParaFornecedor(a.id) : [];
+  const vagas = editavel ? await vagasParaFornecedor(a.empresa_cnpj, a.id) : [];
   const atual = a.data && a.janela_id ? `${a.data}|${a.janela_id}` : "";
   let opcoesAnalise: { valor: string; rotulo: string }[] = [];
   if (analista && ["solicitado", "ajustes", "confirmado"].includes(a.status)) {
-    const dias = await agendaDoDeposito(a.id);
+    const dias = await agendaDoDeposito(a.id, a.empresa_cnpj);
+    // a vaga é por fornecedor: quem já tem entrega na janela junta mais NF nela sem ocupar outra vaga
     opcoesAnalise = dias.filter((d) => !d.bloqueio).flatMap((d) => d.janelas.map((j) => ({
-      valor: `${d.data}|${j.id}`, rotulo: `${diaFmt(d.data)} · ${j.inicio}–${j.fim} · ${j.livres > 0 ? `${j.livres} vaga(s)` : "lotado (encaixe)"}`,
+      valor: `${d.data}|${j.id}`,
+      rotulo: `${diaFmt(d.data)} · ${j.inicio}–${j.fim} · ${j.ocupadas}/${j.capacidade} fornecedor(es)${j.minha ? " · já tem entrega deste fornecedor" : j.livres > 0 ? "" : " · lotado (encaixe)"}`,
     })));
     if (atual && !opcoesAnalise.some((o) => o.valor === atual)) opcoesAnalise.unshift({ valor: atual, rotulo: `${diaFmt(a.data ?? "")} · ${a.inicio}–${a.fim} (pedido)` });
   }
-  const docsOk = !!arquivo("laudo") && !!arquivo("etiquetas");
+  const docsOk = (a.sem_laudo || !!arquivo("laudo")) && !!arquivo("etiquetas");
+  const exigidos = termosExigidos(a.sem_laudo);
   const total = mensagens?.length ?? 0;
 
   // situação explicada em uma frase, para o fornecedor saber o que fazer
@@ -130,6 +134,14 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
             )}
           </div>
 
+          {a.termos && !editavel && (
+            <div className="cartao p-5">
+              <h2 className="text-[15px] font-semibold text-slate-900">Declarações do fornecedor</h2>
+              <p className="mt-0.5 text-xs text-slate-500">Marcadas no envio do agendamento, em {dataHora(a.termos.em)}.{a.sem_laudo ? " Entrega sem laudo laboratorial." : ""}</p>
+              <ul className="mt-2 space-y-1 text-sm text-slate-700">{a.termos.textos.map((t) => <li key={t}>✔ {t}</li>)}</ul>
+            </div>
+          )}
+
           {/* 1. a NF */}
           <Passo n={1} feito titulo="Nota fiscal">
             <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
@@ -158,18 +170,21 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
           </Passo>
 
           {/* 2. laudo e etiquetas */}
-          <Passo n={2} feito={docsOk} titulo="Laudo laboratorial e etiquetas GS1">
+          <Passo n={2} feito={docsOk} titulo={a.sem_laudo ? "Etiquetas GS1 (entrega sem laudo laboratorial)" : "Laudo laboratorial e etiquetas GS1"}>
             <p className="text-xs text-slate-500">
-              Laudo emitido nos últimos {cfg.laudoMeses} meses. Etiquetas conforme os itens 4 e 5 do Manual de Embalagem e Acondicionamento (MAR 71000/522N): PI, QR Code, GTIN, descrição, quantidade e tamanho.
+              {a.sem_laudo ? "" : `Laudo emitido nos últimos ${cfg.laudoMeses} meses (se o Termo de Referência não exige laudo, marque a opção abaixo do laudo). `}Etiquetas conforme os itens 4 e 5 do Manual de Embalagem e Acondicionamento (MAR 71000/522N): PI, QR Code, GTIN, descrição, quantidade e tamanho.
             </p>
             <div className="mt-3 grid gap-3 md:grid-cols-2">
               {(["laudo", "etiquetas"] as const).map((t) => {
                 const f = arquivo(t);
+                const dispensado = t === "laudo" && a.sem_laudo;
                 return (
-                  <div key={t} className={`rounded-lg border p-3 ${f ? "border-emerald-200 bg-emerald-50/30" : "border-dashed border-slate-300"}`}>
-                    <p className="text-sm font-semibold text-slate-800">{t === "laudo" ? "Laudo laboratorial (PDF)" : "Etiquetas GS1 (PDF)"} {f && <span className="text-emerald-600">✔</span>}</p>
-                    <div className="mt-1">{f ? <Arquivo f={f} /> : <p className="text-sm text-slate-500">Ainda não enviado.</p>}</div>
-                    {editavel && (
+                  <div key={t} className={`rounded-lg border p-3 ${f || dispensado ? "border-emerald-200 bg-emerald-50/30" : "border-dashed border-slate-300"}`}>
+                    <p className="text-sm font-semibold text-slate-800">{t === "laudo" ? "Laudo laboratorial (PDF)" : "Etiquetas GS1 (PDF)"} {(f || dispensado) && <span className="text-emerald-600">✔</span>}</p>
+                    <div className="mt-1">{dispensado ? <p className="text-sm text-slate-700">Não exigido para esta entrega <span className="text-xs text-slate-500">(declarado pelo fornecedor)</span></p>
+                      : f ? <Arquivo f={f} /> : <p className="text-sm text-slate-500">Ainda não enviado.</p>}</div>
+                    {editavel && t === "laudo" && <SemLaudo id={a.id} inicial={a.sem_laudo} />}
+                    {editavel && !dispensado && (
                       <div className="mt-2 border-t border-slate-100 pt-2">
                         <EnviarPdfAgendamento id={a.id} tipo={t} rotulo={f ? "Trocar o arquivo" : "Escolher o PDF"} botao={f ? "Trocar" : "Enviar"} />
                       </div>
@@ -183,7 +198,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
 
           {/* 3. data e horário (fornecedor) */}
           {editavel && (
-            <Passo n={3} feito={a.status !== "rascunho" && !!a.data} titulo="Data e horário da entrega">
+            <Passo n={3} feito={a.status !== "rascunho" && !!a.data} titulo="Data, horário e declarações">
               {!docsOk && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Envie o laudo e as etiquetas (passo 2) antes de enviar o agendamento.</p>}
               <FormAcao acao={acaoEnviarAgendamento} botao={a.status === "rascunho" ? "Enviar agendamento ao Depósito" : a.status === "confirmado" ? "Salvar alterações" : "Reenviar ao Depósito"}
                 className="space-y-4" classeBotao="botao h-11 w-full text-base sm:w-auto sm:px-8">
@@ -192,11 +207,13 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
                   {!a.oc && (
                     <label className="block"><span className="rotulo">Ordem de Compra (OC) *</span><input name="oc" required maxLength={60} className="campo" placeholder="A NF não traz a OC" /></label>
                   )}
-                  <label className="block"><span className="rotulo">Data de emissão do laudo *</span><input name="laudo_emissao" type="date" defaultValue={a.laudo_emissao ?? ""} required max={hoje} className="campo" /></label>
+                  {!a.sem_laudo && (
+                    <label className="block"><span className="rotulo">Data de emissão do laudo *</span><input name="laudo_emissao" type="date" defaultValue={a.laudo_emissao ?? ""} required max={hoje} className="campo" /></label>
+                  )}
                   <label className="block"><span className="rotulo">Quantidade de volumes (caixas)</span><input name="volumes" type="number" min={1} defaultValue={a.volumes ?? ""} className="campo" placeholder="opcional" /></label>
                 </div>
                 <fieldset>
-                  <legend className="rotulo">Escolha o dia e o horário * <span className="font-normal normal-case text-slate-500">(vagas livres, a partir de {cfg.antecedencia} dia(s))</span></legend>
+                  <legend className="rotulo">Escolha o dia e o horário * <span className="font-normal normal-case text-slate-500">(dias com vaga, a partir de {cfg.antecedencia} dia(s); você pode marcar várias NF no mesmo dia e horário)</span></legend>
                   {a.status === "confirmado" && <p className="mb-2 text-xs text-amber-700">Mudar o horário de uma entrega confirmada volta para a conferência do Depósito.</p>}
                   {vagas.length === 0 ? <p className="text-sm text-red-700">Não há horários livres nos próximos {cfg.horizonte} dias. Fale com o Depósito pela conversa.</p> : (
                     <div className="mt-1 grid max-h-96 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 2xl:grid-cols-3">
@@ -207,7 +224,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
                             {d.janelas.filter((j) => j.livres > 0).map((j) => (
                               <label key={j.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-slate-50 has-[:checked]:bg-marinha has-[:checked]:text-white">
                                 <input type="radio" name="janela" value={`${d.data}|${j.id}`} required defaultChecked={atual === `${d.data}|${j.id}`} />
-                                <span className="whitespace-nowrap">{j.inicio}–{j.fim}</span> <span className="ml-auto whitespace-nowrap text-[11px] opacity-70">{j.livres} vaga(s)</span>
+                                <span className="whitespace-nowrap">{j.inicio < "12:00" ? "Manhã" : "Tarde"} · {j.inicio}–{j.fim}</span>
                               </label>
                             ))}
                           </div>
@@ -215,6 +232,17 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
                       ))}
                     </div>
                   )}
+                </fieldset>
+                <fieldset className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <legend className="rotulo px-1">Declarações * <span className="font-normal normal-case text-slate-500">(marque todas para enviar)</span></legend>
+                  <div className="space-y-2">
+                    {exigidos.map((k) => (
+                      <label key={k} className={`flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-white ${k === "laudo" ? "bg-amber-50 ring-1 ring-amber-200" : ""}`}>
+                        <input type="checkbox" name="termo" value={k} required className="mt-0.5" defaultChecked={!!a.termos?.chaves.includes(k)} />
+                        <span className="text-slate-800">{TERMOS[k]}</span>
+                      </label>
+                    ))}
+                  </div>
                 </fieldset>
               </FormAcao>
             </Passo>
@@ -225,7 +253,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
             <div className="cartao border-l-4 border-l-amber-500 p-5">
               <h2 className="text-[15px] font-semibold text-slate-900">Conferência prévia do Depósito</h2>
               <p className="mb-3 mt-0.5 text-xs text-slate-500">Abra a NF, o laudo e as etiquetas, marque o que está conforme e confirme a data, ou peça ajustes (o fornecedor corrige e reenvia). Dúvidas: use a conversa.</p>
-              <AnaliseAgendamento id={a.id} inicial={{ nf_ok: a.nf_ok, laudo_ok: a.laudo_ok, etiquetas_ok: a.etiquetas_ok }} janelas={opcoesAnalise} atual={atual || opcoesAnalise[0]?.valor || ""} />
+              <AnaliseAgendamento id={a.id} semLaudo={a.sem_laudo} inicial={{ nf_ok: a.nf_ok, laudo_ok: a.laudo_ok, etiquetas_ok: a.etiquetas_ok }} janelas={opcoesAnalise} atual={atual || opcoesAnalise[0]?.valor || ""} />
             </div>
           )}
 

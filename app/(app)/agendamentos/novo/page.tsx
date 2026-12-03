@@ -14,7 +14,7 @@ export default async function NovoAgendamento() {
       <Voltar href="/agendamentos">Agendamentos</Voltar>
       <Cabecalho titulo="Novo agendamento de entrega" descricao="Comece pela nota fiscal: o XML da NF-e (recomendado) ou o PDF da DANFE. O sistema lê os dados da NF (número, valor, itens e OC) e, no passo seguinte, você envia o laudo e as etiquetas e escolhe o horário." />
       <ol className="grid gap-2 text-sm sm:grid-cols-3">
-        {[["1", "XML ou PDF da NF", "o sistema lê os dados"], ["2", "Laudo e etiquetas GS1", "PDF de cada um"], ["3", "Data e horário", "entre as vagas livres"]].map(([n, t, d]) => (
+        {[["1", "XML ou PDF da NF", "o sistema lê os dados"], ["2", "Laudo e etiquetas GS1", "PDF de cada um (laudo só se exigido)"], ["3", "Data, horário e declarações", "entre os dias com vaga"]].map(([n, t, d]) => (
           <li key={n} className="cartao flex items-center gap-3 p-3">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-marinha text-xs font-bold text-white">{n}</span>
             <span><strong className="block text-slate-800">{t}</strong><span className="text-xs text-slate-500">{d}</span></span>

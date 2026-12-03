@@ -40,6 +40,16 @@ export const ATIVOS: StatusAgendamento[] = ["solicitado", "ajustes", "confirmado
 export type TipoArquivo = "nf" | "xml" | "laudo" | "etiquetas";
 export const NOME_ARQUIVO: Record<TipoArquivo, string> = { nf: "Nota fiscal (PDF)", xml: "XML da NF-e", laudo: "Laudo laboratorial (PDF)", etiquetas: "Etiquetas GS1 (PDF)" };
 
+/** Declarações do fornecedor ao enviar o agendamento (termos de consentimento). "laudo" só quando a entrega não tem laudo. */
+export const TERMOS = {
+  oc: "Declaro que esta entrega está de acordo com a Ordem de Compra (OC) e com o Termo de Referência: materiais, especificações e quantidades.",
+  caixa: "Declaro que a quantidade de itens por caixa segue a planilha padrão de acondicionamento divulgada no site do COMRJ.",
+  gs1: "Declaro que as etiquetas das embalagens foram confeccionadas no padrão GS1.",
+  laudo: "Declaro que, conforme o Termo de Referência, os itens desta entrega não exigem laudo laboratorial. Estou ciente de que, se algum item exigir laudo pelo Termo de Referência e ele não for apresentado, o recebimento poderá ser recusado.",
+} as const;
+export type ChaveTermo = keyof typeof TERMOS;
+export const termosExigidos = (semLaudo: boolean): ChaveTermo[] => (semLaudo ? ["oc", "caixa", "gs1", "laudo"] : ["oc", "caixa", "gs1"]);
+
 export type Agendamento = {
   id: number; codigo: string; empresa_cnpj: string; empresa_nome: string; status: StatusAgendamento;
   chave: string | null; numero_nf: string; serie: string | null; valor: string | null; data_emissao: string | null; oc: string | null; processo: string | null;
@@ -48,6 +58,7 @@ export type Agendamento = {
   data: string | null; janela_id: number | null; inicio: string | null; fim: string | null;
   nf_ok: boolean | null; laudo_ok: boolean | null; etiquetas_ok: boolean | null; motivo: string | null; analisado_em: Date | null; analisado_por: string | null;
   nota_id: number | null; recebido_em: Date | null; recebido_por: string | null; criado_em: Date; atualizado_em: Date;
+  sem_laudo: boolean; termos: { chaves: string[]; textos: string[]; em: string } | null;
   ciente_em: Date | null; ciente_por: string | null; // ciência do Depósito na última mensagem do fornecedor (sem resposta)
   mensagens?: number; ultima_do_fornecedor?: boolean | null; // conversa: quantas mensagens e quem falou por último (null: o Depósito deu ciência)
 };
@@ -98,19 +109,21 @@ export const bloqueios = () => sql<{ data: string; motivo: string }[]>`select to
 export type DiaAgenda = {
   data: string; // AAAA-MM-DD
   bloqueio: string | null;
-  janelas: { id: number; inicio: string; fim: string; capacidade: number; ocupadas: number; livres: number }[];
+  // capacidade e ocupadas contam FORNECEDORES distintos (cada um entrega quantas NF quiser na sua vaga); nfs = entregas (NF) marcadas;
+  // minha = este fornecedor já tem entrega na janela (pode juntar mais NF nela, mesmo com a janela cheia)
+  janelas: { id: number; inicio: string; fim: string; capacidade: number; ocupadas: number; livres: number; nfs: number; minha: boolean }[];
 };
 
 const hojeSP = async () => (await sql`select to_char((now() at time zone 'America/Sao_Paulo')::date, 'YYYY-MM-DD') as d`)[0].d as string;
 const somaDias = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 /** Dias com as janelas e as vagas (entregas solicitadas, com ajustes pedidos ou confirmadas ocupam a vaga). */
-export async function agenda(de: string, ate: string, ignorar?: number): Promise<DiaAgenda[]> {
+export async function agenda(de: string, ate: string, ignorar?: number, cnpj?: string | null): Promise<DiaAgenda[]> {
   const [js, bl, ocup] = await Promise.all([
     janelas(),
     sql<{ data: string; motivo: string }[]>`select to_char(data, 'YYYY-MM-DD') as data, motivo from agendamento_bloqueios where data between ${de}::date and ${ate}::date`,
-    sql<{ data: string; janela_id: number; n: number }[]>`
-      select to_char(data, 'YYYY-MM-DD') as data, janela_id, count(*)::int as n from agendamentos
+    sql<{ data: string; janela_id: number; n: number; empresas: string[] }[]>`
+      select to_char(data, 'YYYY-MM-DD') as data, janela_id, count(*)::int as n, array_agg(distinct empresa_cnpj) as empresas from agendamentos
       where status in ('solicitado', 'ajustes', 'confirmado') and data between ${de}::date and ${ate}::date and id <> ${ignorar ?? 0}
       group by 1, 2`,
   ]);
@@ -121,8 +134,13 @@ export async function agenda(de: string, ate: string, ignorar?: number): Promise
       data: d,
       bloqueio: bl.find((b) => b.data === d)?.motivo ?? null,
       janelas: js.filter((j) => j.ativo && j.dia_semana === semana).map((j) => {
-        const ocupadas = ocup.find((o) => o.data === d && o.janela_id === j.id)?.n ?? 0;
-        return { id: j.id, inicio: j.inicio, fim: j.fim, capacidade: j.capacidade, ocupadas, livres: Math.max(0, j.capacidade - ocupadas) };
+        const o = ocup.find((x) => x.data === d && x.janela_id === j.id);
+        const empresas = o?.empresas ?? [];
+        const minha = !!cnpj && empresas.includes(cnpj);
+        const ocupadas = empresas.length;
+        // para o fornecedor que já está na janela, a vaga dele não conta como ocupada por outro
+        const livres = minha ? Math.max(1, j.capacidade - ocupadas + 1) : Math.max(0, j.capacidade - ocupadas);
+        return { id: j.id, inicio: j.inicio, fim: j.fim, capacidade: j.capacidade, ocupadas, livres, nfs: o?.n ?? 0, minha };
       }),
     });
   }
@@ -130,21 +148,21 @@ export async function agenda(de: string, ate: string, ignorar?: number): Promise
 }
 
 /** Janelas que o fornecedor pode escolher: a partir da antecedência mínima, até o horizonte, sem bloqueio e com vaga. */
-export async function vagasParaFornecedor(ignorar?: number) {
+export async function vagasParaFornecedor(cnpj: string, ignorar?: number) {
   const cfg = await configAgendamento();
   const hoje = await hojeSP();
   const de = somaDias(hoje, Math.max(1, cfg.antecedencia));
-  return (await agenda(de, somaDias(hoje, cfg.horizonte), ignorar)).filter((d) => !d.bloqueio && d.janelas.some((j) => j.livres > 0));
+  return (await agenda(de, somaDias(hoje, cfg.horizonte), ignorar, cnpj)).filter((d) => !d.bloqueio && d.janelas.some((j) => j.livres > 0));
 }
 
 /** Para o Depósito: todas as janelas de hoje até o horizonte (pode encaixar acima da capacidade). */
-export async function agendaDoDeposito(ignorar?: number) {
+export async function agendaDoDeposito(ignorar?: number, cnpj?: string | null) {
   const cfg = await configAgendamento();
   const hoje = await hojeSP();
-  return agenda(hoje, somaDias(hoje, cfg.horizonte), ignorar);
+  return agenda(hoje, somaDias(hoje, cfg.horizonte), ignorar, cnpj);
 }
 
-async function conferirVaga(data: string, janelaId: number, ignorar: number | null, interno: boolean) {
+async function conferirVaga(data: string, janelaId: number, ignorar: number | null, interno: boolean, cnpj: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) throw new Error("Escolha a data da entrega.");
   const cfg = await configAgendamento();
   const hoje = await hojeSP();
@@ -152,11 +170,11 @@ async function conferirVaga(data: string, janelaId: number, ignorar: number | nu
     if (data < somaDias(hoje, Math.max(1, cfg.antecedencia))) throw new Error(`A entrega precisa ser agendada com pelo menos ${cfg.antecedencia} dia(s) de antecedência.`);
     if (data > somaDias(hoje, cfg.horizonte)) throw new Error(`Só é possível agendar até ${cfg.horizonte} dias à frente.`);
   } else if (data < hoje) throw new Error("A data não pode ser no passado.");
-  const [dia] = await agenda(data, data, ignorar ?? undefined);
+  const [dia] = await agenda(data, data, ignorar ?? undefined, cnpj);
   if (dia.bloqueio) throw new Error(`Não há recebimento em ${data.split("-").reverse().join("/")}: ${dia.bloqueio}.`);
   const j = dia.janelas.find((x) => x.id === Number(janelaId));
   if (!j) throw new Error("Escolha um horário de entrega válido para o dia.");
-  if (j.livres <= 0 && !interno) throw new Error("Este horário acabou de ser preenchido. Escolha outro.");
+  if (j.livres <= 0 && !interno) throw new Error("Este horário acabou de ser preenchido. Escolha outro dia ou horário.");
   return j;
 }
 
@@ -331,6 +349,7 @@ export async function iniciarAgendamento(u: Usuario, nome: string, bytes: Uint8A
 export type DadosAgendamento = {
   oc?: string; processo?: string; primeira_entrega?: boolean; laudo_emissao?: string; volumes?: number | null; peso_kg?: number | null;
   veiculo?: string; contato_nome?: string; contato_email?: string; obs?: string; data?: string; janela_id?: number;
+  termos?: string[]; // chaves das declarações marcadas
 };
 
 const texto = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max) || null;
@@ -358,25 +377,33 @@ export async function enviarAgendamento(u: Usuario, id: number, d: DadosAgendame
   const cfg = await configAgendamento();
   const arqs = await sql`select tipo from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null`;
   const tem = (t: TipoArquivo) => arqs.some((x) => x.tipo === t);
-  const faltam = (["laudo", "etiquetas"] as TipoArquivo[]).filter((t) => !tem(t)).map((t) => NOME_ARQUIVO[t]);
+  const faltam = ((a.sem_laudo ? ["etiquetas"] : ["laudo", "etiquetas"]) as TipoArquivo[]).filter((t) => !tem(t)).map((t) => NOME_ARQUIVO[t]);
   if (faltam.length) throw new Error(`Falta enviar: ${faltam.join(" e ")}.`);
   // OC: vem da própria NF; só é pedida quando a NF não traz
   const oc = texto(d.oc, 60) ?? a.oc;
   if (!oc) throw new Error("A NF não traz o número da Ordem de Compra (OC). Informe a OC.");
-  if (!d.laudo_emissao || !/^\d{4}-\d{2}-\d{2}$/.test(d.laudo_emissao)) throw new Error("Informe a data de emissão do laudo laboratorial.");
   const hoje = await hojeSP();
-  if (d.laudo_emissao > hoje) throw new Error("A data de emissão do laudo não pode ser no futuro.");
-  const limite = new Date(`${hoje}T12:00:00Z`); limite.setUTCMonth(limite.getUTCMonth() - cfg.laudoMeses);
-  if (d.laudo_emissao < limite.toISOString().slice(0, 10))
-    throw new Error(`O laudo laboratorial foi emitido há mais de ${cfg.laudoMeses} meses. Materiais com laudo fora do prazo são recusados: providencie um laudo novo.`);
+  if (!a.sem_laudo) {
+    if (!d.laudo_emissao || !/^\d{4}-\d{2}-\d{2}$/.test(d.laudo_emissao)) throw new Error("Informe a data de emissão do laudo laboratorial.");
+    if (d.laudo_emissao > hoje) throw new Error("A data de emissão do laudo não pode ser no futuro.");
+    const limite = new Date(`${hoje}T12:00:00Z`); limite.setUTCMonth(limite.getUTCMonth() - cfg.laudoMeses);
+    if (d.laudo_emissao < limite.toISOString().slice(0, 10))
+      throw new Error(`O laudo laboratorial foi emitido há mais de ${cfg.laudoMeses} meses. Materiais com laudo fora do prazo são recusados: providencie um laudo novo.`);
+  }
+  // declarações (termos de consentimento): todas obrigatórias
+  const exigidos = termosExigidos(a.sem_laudo);
+  if (exigidos.some((k) => !d.termos?.includes(k))) throw new Error("Marque todas as declarações para enviar o agendamento.");
+  const termos = { chaves: exigidos, textos: exigidos.map((k) => TERMOS[k]), em: new Date().toISOString() };
+  const termosNovos = !a.termos || exigidos.join() !== a.termos.chaves.join();
   // remarcação de um confirmado na mesma janela não muda nada; mudar a janela volta para a conferência
   const mesmaJanela = a.status === "confirmado" && a.data === d.data && a.janela_id === Number(d.janela_id);
-  const j = await conferirVaga(String(d.data), Number(d.janela_id), id, false);
+  const j = await conferirVaga(String(d.data), Number(d.janela_id), id, false, a.empresa_cnpj);
   const novoStatus = mesmaJanela ? "confirmado" : "solicitado";
   await sql.begin(async (tx) => {
-    await tx`update agendamentos set oc = ${oc}, laudo_emissao = ${d.laudo_emissao!}, volumes = ${d.volumes && d.volumes > 0 ? Math.round(d.volumes) : null},
+    await tx`update agendamentos set oc = ${oc}, laudo_emissao = ${a.sem_laudo ? null : d.laudo_emissao!}, termos = ${tx.json(termos as never)}, volumes = ${d.volumes && d.volumes > 0 ? Math.round(d.volumes) : null},
                data = ${d.data!}::date, janela_id = ${j.id}, inicio = ${j.inicio}::time, fim = ${j.fim}::time, status = ${novoStatus}, atualizado_em = now() where id = ${id}`;
     const quando = `${d.data!.split("-").reverse().join("/")}, ${j.inicio}–${j.fim}`;
+    if (termosNovos) await evento(tx as never, id, u, `Declarações do fornecedor: ${termos.textos.map((t, i) => `(${i + 1}) ${t}`).join(" ")}`);
     await evento(tx as never, id, u, a.status === "rascunho" ? `Agendamento enviado ao Depósito: entrega pedida para ${quando}` : novoStatus === "confirmado" ? "Dados da entrega atualizados" : `Agendamento reenviado para conferência: ${quando}`);
   });
   await garantirNotaAguardando(u, id);
@@ -448,7 +475,7 @@ export async function analisarAgendamento(u: Usuario, id: number, d: {
   if (d.decisao === "confirmar") {
     if (!d.nf_ok || !d.laudo_ok || !d.etiquetas_ok) throw new Error("Para confirmar, marque a NF, o laudo e as etiquetas como conferidos. Se algo estiver errado, peça ajustes.");
     const data = d.data || a.data || "";
-    const j = await conferirVaga(data, Number(d.janela_id || a.janela_id), id, true);
+    const j = await conferirVaga(data, Number(d.janela_id || a.janela_id), id, true, a.empresa_cnpj);
     await sql`update agendamentos set status = 'confirmado', data = ${data}::date, janela_id = ${j.id}, inicio = ${j.inicio}::time, fim = ${j.fim}::time, motivo = ${motivo}, ${marcas} where id = ${id}`;
     await evento(sql, id, u, `Agendamento confirmado para ${data.split("-").reverse().join("/")}, ${j.inicio}–${j.fim}${motivo ? `. ${motivo}` : ""}`);
     await garantirNotaAguardando(u, id);
@@ -523,7 +550,7 @@ export async function salvarJanelas(u: Usuario, linhas: { id?: number; dia_seman
   if (u.papel !== "admin") throw new Error("Só o administrador geral configura o calendário.");
   for (const l of linhas) {
     if (!(l.dia_semana >= 0 && l.dia_semana <= 6) || !/^\d{2}:\d{2}$/.test(l.inicio) || !/^\d{2}:\d{2}$/.test(l.fim) || l.fim <= l.inicio) throw new Error("Confira os horários: o fim precisa ser depois do início.");
-    if (!(l.capacidade >= 0 && l.capacidade <= 50)) throw new Error("Capacidade inválida (0 a 50 entregas por janela).");
+    if (!(l.capacidade >= 0 && l.capacidade <= 50)) throw new Error("Capacidade inválida (0 a 50 fornecedores por janela).");
   }
   await sql.begin(async (tx) => {
     for (const l of linhas) {
@@ -631,4 +658,17 @@ export async function excluirAgendamento(u: Usuario, id: number) {
     if (n?.nota_id) await registrarEvento(tx, { nota_id: n.nota_id as number, tipo: "ajuste", usuario: u, texto: `Histórico do agendamento ${a.codigo} (eventos e conversa com o fornecedor) excluído pelo administrador geral.` });
   });
   return { codigo: a.codigo as string, notaId: (n?.nota_id as number | null) ?? null };
+}
+
+/** Fornecedor: marca (ou desmarca) que a entrega não exige laudo laboratorial. Depois de enviado, volta para a conferência. */
+export async function definirSemLaudo(u: Usuario, id: number, semLaudo: boolean) {
+  const [a] = await sql`select status, empresa_cnpj, sem_laudo from agendamentos where id = ${id}`;
+  if (!a || u.papel !== "empresa" || a.empresa_cnpj !== u.empresa_cnpj) throw new Error("Agendamento não encontrado.");
+  if (!["rascunho", "solicitado", "ajustes", "confirmado"].includes(a.status)) throw new Error("Este agendamento já foi encerrado.");
+  if (a.sem_laudo === semLaudo) return;
+  const volta = a.status === "confirmado" || a.status === "ajustes";
+  await sql`update agendamentos set sem_laudo = ${semLaudo}, laudo_ok = null, ${semLaudo ? sql`laudo_emissao = null,` : sql``}
+              status = ${volta ? "solicitado" : a.status}, atualizado_em = now() where id = ${id}`;
+  if (a.status !== "rascunho")
+    await evento(sql, id, u, `${semLaudo ? "Fornecedor informou que a entrega não exige laudo laboratorial" : "Fornecedor informou que a entrega tem laudo laboratorial"}${volta ? ": o agendamento volta para a conferência" : ""}`);
 }

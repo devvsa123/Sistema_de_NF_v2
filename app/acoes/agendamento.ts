@@ -6,7 +6,7 @@ import { exigirUsuario, type Usuario } from "@/lib/auth";
 import { guardarParte, montarEnvio, TAMANHO_MAX } from "@/lib/documentos";
 import {
   analisarAgendamento, bloquearDia, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, enviarMensagem, iniciarAgendamento, mensagensDoAgendamento, type MensagemChat,
-  marcarNaoCompareceu, registrarChegada, salvarConfigAgendamento, salvarJanelas, type TipoArquivo, darCiencia, excluirAgendamento
+  marcarNaoCompareceu, registrarChegada, definirSemLaudo, salvarConfigAgendamento, salvarJanelas, type TipoArquivo, darCiencia, excluirAgendamento
 } from "@/lib/agendamento";
 import type { Estado } from "@/components/FormAcao";
 
@@ -68,7 +68,7 @@ export async function acaoEnviarAgendamento(_: Estado, f: FormData): Promise<Est
   try {
     const u = await usuarioDoAgendamento();
     const [data, janela] = campo(f, "janela").split("|");
-    await enviarAgendamento(u, id, { oc: campo(f, "oc"), laudo_emissao: campo(f, "laudo_emissao"), volumes: num(campo(f, "volumes")), data, janela_id: Number(janela) });
+    await enviarAgendamento(u, id, { oc: campo(f, "oc"), laudo_emissao: campo(f, "laudo_emissao"), volumes: num(campo(f, "volumes")), data, janela_id: Number(janela), termos: f.getAll("termo").map(String) });
   } catch (e) {
     return { erro: msg(e) };
   }
@@ -222,4 +222,17 @@ export async function acaoExcluirAgendamento(_: Estado, f: FormData): Promise<Es
   }
   revalidatePath("/", "layout");
   redirect(f.get("voltar") === "atendimento" ? "/agendamentos/atendimento" : "/agendamentos");
+}
+
+/** Fornecedor: a entrega não exige laudo laboratorial (ou volta a exigir). */
+export async function acaoSemLaudo(id: number, semLaudo: boolean): Promise<{ erro?: string }> {
+  try {
+    const u = await usuarioDoAgendamento();
+    await definirSemLaudo(u, Number(id), !!semLaudo);
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+  revalidatePath("/agendamentos");
+  revalidatePath(`/agendamentos/${id}`);
+  return {};
 }

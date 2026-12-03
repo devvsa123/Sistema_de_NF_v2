@@ -25,7 +25,7 @@ export default async function AdminAgendamento() {
           </div>
           <div className="overflow-x-auto">
             <table className="tabela">
-              <thead><tr><th>Dia</th><th>Início</th><th>Fim</th><th>Entregas por janela</th><th>Ativa</th></tr></thead>
+              <thead><tr><th>Dia</th><th>Início</th><th>Fim</th><th title="Cada fornecedor entrega quantas NF quiser na sua vaga. O fornecedor não vê esse número: só os dias e horários com vaga.">Fornecedores por janela</th><th>Ativa</th></tr></thead>
               <tbody>
                 {linhas.map((j, i) => (
                   <tr key={j?.id ?? `n${i}`}>

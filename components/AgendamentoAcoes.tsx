@@ -7,8 +7,8 @@ import { acaoAnalisarAgendamento, acaoNaoCompareceu, acaoRegistrarChegadas } fro
 type Opcao = { valor: string; rotulo: string };
 
 /** Conferência prévia do Depósito: NF, laudo e etiquetas; confirma a data, pede ajustes ou recusa. */
-export function AnaliseAgendamento({ id, inicial, janelas, atual }: {
-  id: number; inicial: { nf_ok: boolean | null; laudo_ok: boolean | null; etiquetas_ok: boolean | null }; janelas: Opcao[]; atual: string;
+export function AnaliseAgendamento({ id, inicial, janelas, atual, semLaudo = false }: {
+  semLaudo?: boolean; id: number; inicial: { nf_ok: boolean | null; laudo_ok: boolean | null; etiquetas_ok: boolean | null }; janelas: Opcao[]; atual: string;
 }) {
   const [marcas, setMarcas] = useState({ nf_ok: !!inicial.nf_ok, laudo_ok: !!inicial.laudo_ok, etiquetas_ok: !!inicial.etiquetas_ok });
   const [motivo, setMotivo] = useState("");
@@ -40,7 +40,8 @@ export function AnaliseAgendamento({ id, inicial, janelas, atual }: {
     <div className="space-y-3">
       <div className="grid gap-2 md:grid-cols-3">
         {caixa("nf_ok", "NF conferida", "dados, OC e itens de acordo com a OC")}
-        {caixa("laudo_ok", "Laudo conforme", "laudo laboratorial correto e emitido dentro do prazo")}
+        {semLaudo ? caixa("laudo_ok", "Dispensa do laudo conferida", "o fornecedor declarou que o Termo de Referência não exige laudo para estes itens")
+          : caixa("laudo_ok", "Laudo conforme", "laudo laboratorial correto e emitido dentro do prazo")}
         {caixa("etiquetas_ok", "Etiquetas GS1 conformes", "PI, QR Code, GTIN, descrição, quantidade e tamanho (MAR 71000/522N)")}
       </div>
       <div className="grid gap-3 md:grid-cols-2">

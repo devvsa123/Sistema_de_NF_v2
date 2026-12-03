@@ -34,7 +34,7 @@ export default async function Calendario({ searchParams }: PageProps<"/agendamen
   return (
     <div className="space-y-4">
       <Voltar href="/agendamentos">Agendamentos</Voltar>
-      <Cabecalho titulo={`Calendário de entregas · ${MESES[m - 1]} de ${ano}`} descricao="Entregas por dia, com as vagas das janelas de recebimento. Cores: amarelo a conferir, laranja ajustes pedidos, verde confirmada, azul recebida, vermelho não compareceu.">
+      <Cabecalho titulo={`Calendário de entregas · ${MESES[m - 1]} de ${ano}`} descricao="Entregas por dia. A vaga é por fornecedor (cada um entrega quantas NF quiser no seu horário): o número mostra os fornecedores do dia e o limite. Cores: amarelo a conferir, laranja ajustes pedidos, verde confirmada, azul recebida, vermelho não compareceu.">
         <div className="flex gap-2">
           <Link href={`/agendamentos/calendario?mes=${outro(-1)}`} className="botao-sec">← Anterior</Link>
           <Link href="/agendamentos/calendario" className="botao-sec">Hoje</Link>
@@ -54,7 +54,7 @@ export default async function Calendario({ searchParams }: PageProps<"/agendamen
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-slate-700">{Number(d.data.slice(8))}</span>
                   {d.bloqueio ? <span className="truncate text-[10px] font-semibold text-red-700" title={d.bloqueio}>{d.bloqueio}</span>
-                    : cap ? <span className={`text-[10px] font-semibold ${ocup >= cap ? "text-red-700" : "text-slate-500"}`}>{ocup}/{cap}</span> : null}
+                    : cap ? <span className={`text-[10px] font-semibold ${ocup >= cap ? "text-red-700" : "text-slate-500"}`} title="Fornecedores com entrega no dia / limite de fornecedores (cada um entrega quantas NF quiser)">{ocup}/{cap} forn.</span> : null}
                 </div>
                 <ul className="mt-1 space-y-0.5">
                   {lista.map((e) => (
