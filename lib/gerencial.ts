@@ -179,3 +179,36 @@ export async function porFornecedor(de: string, ate: string) {
     order by recebidas desc, abertas desc, nome
     limit 300`;
 }
+
+// ---------------- Capacidade (caixas × NF) ----------------
+
+/**
+ * Fluxo de caixas × NF no período: o que cada setor despachou (enviou adiante, finalizou ou reprovou), o que entrou
+ * (NF recebidas) e o que saiu (NF finalizadas), com o total de caixas de cada NF (padrão do estoque ou volumes da NF).
+ */
+export async function capacidadeCaixas(de: string, ate: string) {
+  const mov = sql`
+    select m.nota_id, m.de_etapa as etapa_id, to_char((m.criado_em at time zone ${TZ})::date, 'YYYY-MM-DD') as dia from (
+      select ev.nota_id, ev.tipo, ev.criado_em, lag(ev.para_etapa_id) over w as de_etapa, lag(ev.para_status) over w as de_status
+      from eventos_nf ev where ev.movimento
+      window w as (partition by ev.nota_id order by ev.criado_em, ev.id)) m
+    where m.de_status = 'em_tramite' and m.de_etapa is not null
+      and m.criado_em >= ${inicio(de)} and m.criado_em < ${fimDia(ate)} and m.tipo in ('avanco', 'finalizacao', 'reprovacao')`;
+  const [despachos, entradas, saidas] = await Promise.all([
+    sql<{ nota_id: number; etapa_id: number; dia: string }[]>`${mov}`,
+    sql<{ nota_id: number; dia: string }[]>`select id as nota_id, to_char((recebida_em at time zone ${TZ})::date, 'YYYY-MM-DD') as dia
+      from notas_nf where recebida_em >= ${inicio(de)} and recebida_em < ${fimDia(ate)}`,
+    sql<{ nota_id: number; dia: string }[]>`select id as nota_id, to_char((concluida_em at time zone ${TZ})::date, 'YYYY-MM-DD') as dia
+      from notas_nf where status = 'finalizada' and concluida_em >= ${inicio(de)} and concluida_em < ${fimDia(ate)}`,
+  ]);
+  const { caixasDasNotas } = await import("./caixas");
+  const caixas = await caixasDasNotas([...despachos, ...entradas, ...saidas].map((x) => x.nota_id), { guardado: true });
+  return { despachos, entradas, saidas, caixas };
+}
+
+/** Segunda-feira da semana do dia (AAAA-MM-DD). */
+export function inicioSemana(dia: string) {
+  const d = new Date(dia + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}

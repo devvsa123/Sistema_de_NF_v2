@@ -2,12 +2,12 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { exigirUsuario } from "@/lib/auth";
 import { etapasAtivas, prazoReprovada } from "@/lib/fluxo";
-import { diasDoPeriodo, evolucaoTempos, hojeSP, periodo, porFornecedor, produtividade, somarDias, tendencia, visaoGeral } from "@/lib/gerencial";
+import { capacidadeCaixas, inicioSemana, diasDoPeriodo, evolucaoTempos, hojeSP, periodo, porFornecedor, produtividade, somarDias, tendencia, visaoGeral } from "@/lib/gerencial";
 import { cnpj, data, dias, moeda, nomeMes } from "@/lib/format";
 import { Indicador, Vazio, Cabecalho } from "@/components/ui";
 import { Abas } from "@/components/AbasBusca";
 import { AbaAlertas, AbaFila, AbaFluxo, AbaPrevisao, AbaRetrabalho } from "./gestao";
-import { BarrasEmpilhadas, COR, ColunasDiarias, Legenda, LinhaComFaixa } from "@/components/graficos";
+import { BarrasEmpilhadas, CATEGORICAS, COR, ColunasDiarias, Legenda, LinhaComFaixa, Linhas } from "@/components/graficos";
 
 export const metadata = { title: "Gerencial — Tramitação de NF" };
 
@@ -19,6 +19,7 @@ const ABAS = [
   ["previsao", "Previsão"],
   ["tempos", "Tempos"],
   ["produtividade", "Produtividade"],
+  ["capacidade", "Capacidade (caixas)"],
   ["retrabalho", "Retrabalho"],
   ["fornecedores", "Fornecedores"],
 ] as const;
@@ -74,6 +75,7 @@ export default async function Gerencial({ searchParams }: PageProps<"/gerencial"
       {aba === "visao" && <AbaVisao de={p("de")} ate={p("ate")} />}
       {aba === "tempos" && <AbaTempos metrica={p("metrica")} meses={p("meses")} />}
       {aba === "produtividade" && <AbaProdutividade de={p("de")} ate={p("ate")} />}
+      {aba === "capacidade" && <AbaCapacidade de={p("de")} ate={p("ate")} setor={p("setor")} />}
       {aba === "fornecedores" && <AbaFornecedores de={p("de")} ate={p("ate")} />}
       {aba === "alertas" && <AbaAlertas />}
       {aba === "fluxo" && <AbaFluxo janela={p("janela")} />}
@@ -356,6 +358,144 @@ async function AbaProdutividade({ de: deP, ate: ateP }: { de?: string; ate?: str
           )}
         </section>
       ))}
+    </div>
+  );
+}
+
+// ---------------- Capacidade (caixas × NF) ----------------
+
+const um = (v: number, casas = 1) => v.toLocaleString("pt-BR", { maximumFractionDigits: v > 0 && v < 1 ? Math.max(casas, 2) : casas });
+
+async function AbaCapacidade({ de: deP, ate: ateP, setor: setorP }: { de?: string; ate?: string; setor?: string }) {
+  const { de, ate } = periodo(deP, ateP, 90, 366);
+  const [etapas, cap] = await Promise.all([etapasAtivas(), capacidadeCaixas(de, ate)]);
+  const calendario = diasDoPeriodo(de, ate);
+  const uteis = calendario.filter((d) => !d.fimDeSemana).length || 1;
+  const cx = (id: number) => cap.caixas.get(id) ?? null;
+
+  // soma de um conjunto de passagens de NF: NF, caixas, NF sem caixas conhecidas e com total parcial
+  type Soma = { nf: number; caixas: number; semCaixas: number; parciais: number };
+  const somar = (ids: number[]): Soma => ids.reduce((s, id) => {
+    const c = cx(id);
+    return { nf: s.nf + 1, caixas: s.caixas + (c?.n ?? 0), semCaixas: s.semCaixas + (c ? 0 : 1), parciais: s.parciais + (c?.parcial ? 1 : 0) };
+  }, { nf: 0, caixas: 0, semCaixas: 0, parciais: 0 });
+  const porNF = (s: Soma) => (s.nf - s.semCaixas > 0 ? s.caixas / (s.nf - s.semCaixas) : null);
+  const mais = (s: Soma) => (s.semCaixas || s.parciais ? "+" : "");
+
+  // semanas do período (segunda-feira), para as séries
+  const semanas = [...new Set(calendario.map((d) => inicioSemana(d.data)))];
+  const rotulos = semanas.map((w) => w.slice(8, 10) + "/" + w.slice(5, 7));
+  const porSemana = (lista: { nota_id: number; dia: string }[]) => semanas.map((w) => somar(lista.filter((x) => inicioSemana(x.dia) === w).map((x) => x.nota_id)));
+
+  const entrada = somar(cap.entradas.map((x) => x.nota_id));
+  const saida = somar(cap.saidas.map((x) => x.nota_id));
+  const entradaSem = porSemana(cap.entradas), saidaSem = porSemana(cap.saidas);
+
+  const setores = etapas.map((e) => {
+    const lista = cap.despachos.filter((d) => d.etapa_id === e.id);
+    const total = somar(lista.map((d) => d.nota_id));
+    const dias = calendario.map((d) => ({ ...d, s: somar(lista.filter((x) => x.dia === d.data).map((x) => x.nota_id)) }));
+    const melhorDia = dias.reduce((b, d) => (d.s.caixas > b.s.caixas ? d : b), dias[0]);
+    const sem = porSemana(lista);
+    const melhorSemana = sem.reduce((b, s, i) => (s.caixas > sem[b].caixas ? i : b), 0);
+    return { e, total, dias, melhorDia, sem, melhorSemana };
+  });
+  const escolhido = setores.find((r) => String(r.e.id) === setorP) ?? setores.find((r) => /contagem/i.test(r.e.nome)) ?? setores[0];
+  const conhecidas = [...new Set([...cap.despachos, ...cap.entradas, ...cap.saidas].map((x) => x.nota_id))];
+  const cobertura = conhecidas.length ? conhecidas.filter((id) => cx(id)).length / conhecidas.length : 1;
+
+  return (
+    <div className="space-y-5">
+      <FiltroPeriodo aba="capacidade" de={de} ate={ate} atalhos={[["30 dias", 30], ["60 dias", 60], ["90 dias", 90], ["180 dias", 180], ["1 ano", 365]]}
+        extra={<label><span className="rotulo">Setor no gráfico semanal</span>
+          <select name="setor" defaultValue={escolhido ? String(escolhido.e.id) : ""} className="campo">{etapas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}</select></label>} />
+      <p className="text-sm text-slate-600">
+        Quantas <strong>caixas</strong> passaram junto com as <strong>NF</strong>: a NF conta no setor quando ele a <strong>despacha</strong> (envia para a etapa seguinte, finaliza ou reprova).
+        As caixas de cada NF vêm do padrão do estoque (CXP de cada item) ou, sem ele, dos volumes informados na NF. {calendario.length} dias, {uteis} dias úteis.
+        {cobertura < 0.999 && <> <strong className="text-amber-800">{um(cobertura * 100, 0)}% das NF do período têm o total de caixas conhecido</strong>: os totais marcados com “+” são mínimos (cadastre a caixa-padrão no estoque ou confira os volumes da NF).</>}
+      </p>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Indicador titulo="Caixas recebidas" valor={`${um(entrada.caixas, 0)}${mais(entrada)}`} detalhe={`em ${entrada.nf} NF recebidas · ${um(entrada.caixas / uteis)} por dia útil`} />
+        <Indicador titulo="Caixas finalizadas" valor={`${um(saida.caixas, 0)}${mais(saida)}`} detalhe={`em ${saida.nf} NF finalizadas · ${um(saida.caixas / uteis)} por dia útil`} cor="text-emerald-600" />
+        <Indicador titulo="Caixas por NF (média)" valor={porNF(entrada) === null ? "—" : um(porNF(entrada)!)} detalhe="nas NF recebidas com caixas conhecidas" />
+        <Indicador titulo="Saldo de caixas no período" valor={`${entrada.caixas - saida.caixas > 0 ? "+" : ""}${um(entrada.caixas - saida.caixas, 0)}`}
+          cor={entrada.caixas > saida.caixas ? "text-amber-700" : "text-emerald-700"} detalhe={entrada.caixas > saida.caixas ? "entrando mais caixas do que saindo" : "saindo mais caixas do que entrando"} />
+      </div>
+
+      <Cartao titulo="Capacidade de passagem por setor">
+        <div className="overflow-x-auto">
+          <table className="tabela">
+            <thead><tr><th>Setor</th><th className="text-right">NF despachadas</th><th className="text-right">Caixas</th><th className="text-right">Caixas por NF</th>
+              <th className="text-right">NF por dia útil</th><th className="text-right">Caixas por dia útil</th><th>Melhor dia (caixas)</th><th>Melhor semana (caixas)</th><th className="text-right" title="NF sem caixa-padrão no estoque e sem volumes na NF">Sem caixas</th></tr></thead>
+            <tbody>
+              {setores.map((r) => (
+                <tr key={r.e.id}>
+                  <td className="font-medium"><Link href={`/gerencial?aba=capacidade&de=${de}&ate=${ate}&setor=${r.e.id}#semanal`} className="text-marinha hover:underline">{r.e.nome}</Link></td>
+                  <td className="text-right tabular-nums">{r.total.nf}</td>
+                  <td className="text-right font-semibold tabular-nums">{um(r.total.caixas, 0)}{mais(r.total)}</td>
+                  <td className="text-right tabular-nums">{porNF(r.total) === null ? "—" : um(porNF(r.total)!)}</td>
+                  <td className="text-right tabular-nums">{um(r.total.nf / uteis)}</td>
+                  <td className="text-right font-semibold tabular-nums">{um(r.total.caixas / uteis)}</td>
+                  <td className="whitespace-nowrap">{r.melhorDia?.s.caixas ? `${um(r.melhorDia.s.caixas, 0)} cx · ${r.melhorDia.s.nf} NF · ${r.melhorDia.data.slice(8, 10)}/${r.melhorDia.data.slice(5, 7)}/${r.melhorDia.data.slice(2, 4)}` : "—"}</td>
+                  <td className="whitespace-nowrap">{r.sem[r.melhorSemana]?.caixas ? `${um(r.sem[r.melhorSemana].caixas, 0)} cx · ${r.sem[r.melhorSemana].nf} NF · sem. ${rotulos[r.melhorSemana]}` : "—"}</td>
+                  <td className="text-right tabular-nums">{r.total.semCaixas ? <span className="text-amber-800">{r.total.semCaixas}</span> : 0}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-2 text-xs text-slate-500">A capacidade real de um setor é melhor vista no <strong>melhor dia</strong> e na <strong>melhor semana</strong> (o que ele já conseguiu processar) e na média por dia útil (o ritmo de sempre). Uma NF devolvida e despachada de novo conta de novo.</p>
+      </Cartao>
+
+      <Cartao titulo="Entrada × saída por semana">
+        <div className="mb-2"><Legenda itens={[{ cor: CATEGORICAS[0], nome: "Recebidas", forma: "linha" }, { cor: CATEGORICAS[1], nome: "Finalizadas", forma: "linha" }]} /></div>
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div>
+            <p className="mb-1 text-xs font-medium text-slate-500">Caixas por semana</p>
+            <Linhas rotulos={rotulos} unidade="caixas" series={[{ nome: "Recebidas", cor: CATEGORICAS[0], valores: entradaSem.map((s) => s.caixas) }, { nome: "Finalizadas", cor: CATEGORICAS[1], valores: saidaSem.map((s) => s.caixas) }]} />
+          </div>
+          <div>
+            <p className="mb-1 text-xs font-medium text-slate-500">NF por semana</p>
+            <Linhas rotulos={rotulos} unidade="NF" series={[{ nome: "Recebidas", cor: CATEGORICAS[0], valores: entradaSem.map((s) => s.nf) }, { nome: "Finalizadas", cor: CATEGORICAS[1], valores: saidaSem.map((s) => s.nf) }]} />
+          </div>
+        </div>
+        <p className="mt-2 text-xs text-slate-500">Semanas de segunda a domingo; a primeira e a última podem estar incompletas no período escolhido.</p>
+      </Cartao>
+
+      {escolhido && (
+        <section id="semanal" className="cartao scroll-mt-4 p-5">
+          <h2 className="mb-1 text-[15px] font-semibold text-slate-900">{escolhido.e.nome} — caixas e NF despachadas</h2>
+          <p className="mb-4 text-xs text-slate-500">Escolha outro setor no filtro acima ou clicando no nome dele na tabela.</p>
+          <div className="grid gap-5 lg:grid-cols-2">
+            <div>
+              <p className="mb-1 text-xs font-medium text-slate-500">Caixas despachadas por dia (fins de semana sombreados)</p>
+              <ColunasDiarias dias={escolhido.dias.map((d) => ({ data: d.data, fimDeSemana: d.fimDeSemana, valor: d.s.caixas }))} unidade="caixas" />
+            </div>
+            <div>
+              <p className="mb-1 text-xs font-medium text-slate-500">NF despachadas por dia</p>
+              <ColunasDiarias dias={escolhido.dias.map((d) => ({ data: d.data, fimDeSemana: d.fimDeSemana, valor: d.s.nf }))} />
+            </div>
+          </div>
+          <div className="mt-4 overflow-x-auto">
+            <table className="tabela">
+              <caption className="caption-top pb-2 text-left text-xs text-slate-500">Semanas com NF despachadas, da mais recente para a mais antiga.</caption>
+              <thead><tr><th>Semana</th><th className="text-right">NF</th><th className="text-right">Caixas</th><th className="text-right">Caixas por NF</th><th className="text-right">NF sem caixas conhecidas</th></tr></thead>
+              <tbody>
+                {escolhido.sem.map((s, i) => ({ s, i })).filter(({ s }) => s.nf > 0).reverse().map(({ s, i }) => (
+                  <tr key={semanas[i]}>
+                    <td>{rotulos[i]} a {(() => { const f = somarDias(semanas[i], 6); return f.slice(8, 10) + "/" + f.slice(5, 7); })()}</td>
+                    <td className="text-right tabular-nums">{s.nf}</td>
+                    <td className="text-right font-semibold tabular-nums">{um(s.caixas, 0)}{mais(s)}</td>
+                    <td className="text-right tabular-nums">{porNF(s) === null ? "—" : um(porNF(s)!)}</td>
+                    <td className="text-right tabular-nums">{s.semCaixas}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

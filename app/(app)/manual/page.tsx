@@ -423,6 +423,7 @@ export default async function Manual() {
           <li><B>Retrabalho</B>: devoluções e reprovações por setor, percentual de NF finalizadas de primeira e as NF com idas e voltas.</li>
           <li><B>Tempos de tramitação</B>: evolução mês a mês do tempo total ou de um setor, com a faixa onde está a maioria das NF e a tendência (aumento ou redução).</li>
           <li><B>Produtividade diária</B>: quantas NF cada setor despachou por dia no período, média por dia útil e quem tramitou.</li>
+          <li><B>Capacidade (caixas)</B>: quantas <B>caixas</B> passaram junto com as NF, para medir a capacidade real de processamento. Por setor: NF despachadas, caixas, caixas por NF, NF e caixas por dia útil, o <B>melhor dia</B> e a <B>melhor semana</B> em caixas (o máximo que o setor já processou). Mostra também as caixas recebidas × finalizadas por semana (num gráfico, e as NF em outro) e, para o setor escolhido, as caixas e as NF despachadas por dia e por semana. As caixas vêm do padrão do estoque (CXP) ou dos volumes da NF; os totais com “+” são mínimos, porque algumas NF não têm o total de caixas conhecido.</li>
           <li><B>Fornecedores</B>: NF recebidas, valores, reprovação e tempo médio por empresa.</li>
         </Lista>
         <Dica>Passe o mouse sobre os gráficos para ver os valores exatos.</Dica>
