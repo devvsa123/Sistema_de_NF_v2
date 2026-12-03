@@ -11,7 +11,7 @@ import { FormAcao } from "@/components/FormAcao";
 import { EnviarPdfAgendamento } from "@/components/EnviarPdfAgendamento";
 import { AnaliseAgendamento, ChegadaAgendamento } from "@/components/AgendamentoAcoes";
 import { ChatAgendamento } from "@/components/ChatAgendamento";
-import { acaoCancelarAgendamento, acaoEnviarAgendamento } from "@/app/acoes/agendamento";
+import { acaoCancelarAgendamento, acaoEnviarAgendamento, acaoExcluirAgendamento } from "@/app/acoes/agendamento";
 import { cnpj, dataHora, moeda, numero } from "@/lib/format";
 
 export const metadata = { title: "Agendamento de entrega" };
@@ -84,6 +84,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
 
   const chat = (
     <ChatAgendamento id={a.id} inicial={mensagens ?? []} souFornecedor={fornecedor} podeEscrever={fornecedor || analista} alto
+      ciencia={!fornecedor && a.ciente_em ? { em: new Date(a.ciente_em).toISOString(), por: a.ciente_por ?? "" } : null}
       titulo={fornecedor ? "Fale com o Depósito" : `Conversa com ${a.empresa_nome}`}
       subtitulo={fornecedor ? "Dúvidas, mudanças e avisos sobre esta entrega. Tudo fica registrado." : "O fornecedor vê as respostas aqui e no sino. Tudo fica no histórico da NF."} />
   );
@@ -258,6 +259,19 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
               ))}
             </ol>
           </details>
+
+          {u.papel === "admin" && (
+            <details className="cartao border-l-4 border-l-red-500 p-5">
+              <summary className="cursor-pointer text-sm font-semibold text-red-700">Excluir o histórico deste agendamento (administrador geral)</summary>
+              <p className="mt-2 text-xs text-slate-600">Apaga o agendamento com todos os eventos, a conversa com o fornecedor e os arquivos. {a.nota_id
+                ? "A NF continua no sistema, sem o histórico do agendamento (fica só o registro de que ele foi excluído); se ela ainda estava “Aguardando entrega”, sai junto."
+                : "Não há NF ligada a ele."} Não dá para desfazer.</p>
+              <FormAcao acao={acaoExcluirAgendamento} botao="Excluir agendamento e conversa" classeBotao="botao-perigo h-9 text-sm" className="mt-3"
+                confirmar={`Excluir o agendamento ${a.codigo} (NF ${a.numero_nf}) com todo o histórico, a conversa e os arquivos? Não dá para desfazer.`}>
+                <input type="hidden" name="id" value={a.id} />
+              </FormAcao>
+            </details>
+          )}
         </div>
 
         {/* conversa: fixa ao lado no computador */}

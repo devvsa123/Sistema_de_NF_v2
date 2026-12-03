@@ -6,7 +6,7 @@ import { exigirUsuario, type Usuario } from "@/lib/auth";
 import { guardarParte, montarEnvio, TAMANHO_MAX } from "@/lib/documentos";
 import {
   analisarAgendamento, bloquearDia, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, enviarMensagem, iniciarAgendamento, mensagensDoAgendamento, type MensagemChat,
-  marcarNaoCompareceu, registrarChegada, salvarConfigAgendamento, salvarJanelas, type TipoArquivo,
+  marcarNaoCompareceu, registrarChegada, salvarConfigAgendamento, salvarJanelas, type TipoArquivo, darCiencia, excluirAgendamento
 } from "@/lib/agendamento";
 import type { Estado } from "@/components/FormAcao";
 
@@ -198,4 +198,28 @@ export async function acaoEnviarMensagemChat(id: number, texto: string): Promise
   } catch (e) {
     return { erro: msg(e) };
   }
+}
+
+/** Depósito: ciência da mensagem do fornecedor que não precisa de resposta. */
+export async function acaoCienciaAgendamento(id: number): Promise<{ erro?: string; em?: string; por?: string }> {
+  try {
+    const u = await exigirUsuario();
+    await darCiencia(u, Number(id));
+    revalidatePath("/", "layout");
+    return { em: new Date().toISOString(), por: u.nome };
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+/** Administrador geral: exclui o agendamento com o histórico e a conversa. */
+export async function acaoExcluirAgendamento(_: Estado, f: FormData): Promise<Estado> {
+  try {
+    const u = await exigirUsuario();
+    await excluirAgendamento(u, Number(f.get("id")));
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+  revalidatePath("/", "layout");
+  redirect(f.get("voltar") === "atendimento" ? "/agendamentos/atendimento" : "/agendamentos");
 }

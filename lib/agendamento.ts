@@ -48,7 +48,8 @@ export type Agendamento = {
   data: string | null; janela_id: number | null; inicio: string | null; fim: string | null;
   nf_ok: boolean | null; laudo_ok: boolean | null; etiquetas_ok: boolean | null; motivo: string | null; analisado_em: Date | null; analisado_por: string | null;
   nota_id: number | null; recebido_em: Date | null; recebido_por: string | null; criado_em: Date; atualizado_em: Date;
-  mensagens?: number; ultima_do_fornecedor?: boolean | null; // conversa: quantas mensagens e quem falou por último
+  ciente_em: Date | null; ciente_por: string | null; // ciência do Depósito na última mensagem do fornecedor (sem resposta)
+  mensagens?: number; ultima_do_fornecedor?: boolean | null; // conversa: quantas mensagens e quem falou por último (null: o Depósito deu ciência)
 };
 /** "2026-12-02" → "02/12/2026". */
 export const dataBR = (iso: string | null | undefined) => (iso ? iso.split("-").reverse().join("/") : "—");
@@ -162,6 +163,10 @@ async function conferirVaga(data: string, janelaId: number, ignorar: number | nu
 // ------------------------------------------------------------------ consultas
 
 // datas puras como texto AAAA-MM-DD (sem fuso: um Date à meia-noite UTC apareceria como o dia anterior no Brasil)
+/** A conversa espera resposta do Depósito: a última mensagem é do fornecedor e ninguém deu ciência depois dela. */
+const aguardaResposta = () => sql`coalesce((select m.fornecedor and m.criado_em > coalesce(a.ciente_em, '-infinity') from agendamento_eventos m
+  where m.agendamento_id = a.id and m.mensagem order by m.criado_em desc, m.id desc limit 1), false)`;
+
 const COLS = sql`a.*, to_char(a.inicio, 'HH24:MI') as inicio, to_char(a.fim, 'HH24:MI') as fim, to_char(a.data, 'YYYY-MM-DD') as data,
   to_char(a.data_emissao, 'YYYY-MM-DD') as data_emissao, to_char(a.laudo_emissao, 'YYYY-MM-DD') as laudo_emissao`;
 
@@ -180,7 +185,8 @@ export async function listarAgendamentos(u: Usuario, f: { status?: string; de?: 
   const onde = c.map((x) => sql`(${x})`).reduce((a, b) => sql`${a} and ${b}`);
   return sql<Agendamento[]>`select ${COLS},
       (select count(*)::int from agendamento_eventos m where m.agendamento_id = a.id and m.mensagem) as mensagens,
-      (select m.fornecedor from agendamento_eventos m where m.agendamento_id = a.id and m.mensagem order by m.criado_em desc, m.id desc limit 1) as ultima_do_fornecedor
+      (select case when m.fornecedor and m.criado_em <= coalesce(a.ciente_em, '-infinity') then null else m.fornecedor end
+         from agendamento_eventos m where m.agendamento_id = a.id and m.mensagem order by m.criado_em desc, m.id desc limit 1) as ultima_do_fornecedor
     from agendamentos a where ${onde}
     order by case a.status when 'solicitado' then 0 when 'ajustes' then 1 when 'confirmado' then 2 when 'rascunho' then 3 else 4 end,
              a.data nulls last, a.inicio, a.id desc limit 500`;
@@ -209,9 +215,8 @@ export async function arquivoDoAgendamento(u: Usuario, arquivoId: number) {
 export async function contarPendentes() {
   const [r] = await sql`select count(*) filter (where status = 'solicitado')::int as analisar,
                                count(*) filter (where status = 'confirmado' and data <= (now() at time zone 'America/Sao_Paulo')::date)::int as chegadas,
-                               count(*) filter (where (select m.fornecedor from agendamento_eventos m where m.agendamento_id = agendamentos.id and m.mensagem
-                                                       order by m.criado_em desc, m.id desc limit 1))::int as responder
-                        from agendamentos`;
+                               count(*) filter (where ${aguardaResposta()})::int as responder
+                        from agendamentos a`;
   return { analisar: r.analisar as number, chegadas: r.chegadas as number, responder: r.responder as number };
 }
 
@@ -568,12 +573,13 @@ export async function mensagensDoAgendamento(u: Usuario, id: number): Promise<Me
   return ms.map((m) => ({ id: m.id, texto: m.texto, autor: anonimo && !m.fornecedor ? "Depósito" : m.usuario_nome ?? "—", fornecedor: m.fornecedor, em: m.criado_em.toISOString() }));
 }
 
-export type Conversa = { id: number; codigo: string; empresa: string; numero_nf: string; status: StatusAgendamento; ultima: string; ultimaDoFornecedor: boolean; em: Date; mensagens: number; naoLidas: number };
+export type Conversa = { id: number; codigo: string; empresa: string; numero_nf: string; status: StatusAgendamento; ultima: string; ultimaDoFornecedor: boolean; aguardando: boolean; em: Date; mensagens: number; naoLidas: number };
 
 /** Caixa de entrada do atendimento: os agendamentos com conversa, da mais recente para a mais antiga. */
 export async function conversas(u: Usuario): Promise<Conversa[]> {
   return sql<Conversa[]>`
     select a.id, a.codigo, a.empresa_nome as empresa, a.numero_nf, a.status, m.texto as ultima, m.fornecedor as "ultimaDoFornecedor", m.criado_em as em,
+           (m.fornecedor and m.criado_em > coalesce(a.ciente_em, '-infinity')) as aguardando,
            (select count(*)::int from agendamento_eventos x where x.agendamento_id = a.id and x.mensagem) as mensagens,
            (select count(*)::int from agendamento_eventos x left join agendamento_leituras l on l.agendamento_id = a.id and l.usuario_id = ${u.id}
              where x.agendamento_id = a.id and x.mensagem and x.fornecedor = ${u.papel !== "empresa"} and x.criado_em > coalesce(l.lido_em, '-infinity')) as "naoLidas"
@@ -594,10 +600,35 @@ export async function conversasAguardando(u: Usuario) {
       where a.empresa_cnpj = ${u.empresa_cnpj ?? "-"} and e.criado_em > coalesce(l.lido_em, '-infinity')`;
     return (f?.n as number) ?? 0;
   }
-  // Depósito: conversas em que a última mensagem é do fornecedor (esperando resposta)
-  const [r] = await sql`
-    select count(*)::int as n from agendamentos a
-    join lateral (select fornecedor from agendamento_eventos e where e.agendamento_id = a.id and e.mensagem order by criado_em desc, id desc limit 1) m on true
-    where ${visivel(u)} and m.fornecedor`;
+  // Depósito: conversas em que a última mensagem é do fornecedor (esperando resposta), sem ciência dada depois dela
+  const [r] = await sql`select count(*)::int as n from agendamentos a where ${visivel(u)} and ${aguardaResposta()}`;
   return (r?.n as number) ?? 0;
+}
+
+/** Depósito: ciência da mensagem do fornecedor que não precisa de resposta (a conversa sai de "aguardando resposta"). */
+export async function darCiencia(u: Usuario, id: number) {
+  if (!(await podeAnalisarAgendamento(u))) throw new Error("Só quem atende os fornecedores dá ciência nas conversas.");
+  const [a] = await sql`update agendamentos set ciente_em = now(), ciente_por = ${u.nome} where id = ${id} returning id`;
+  if (!a) throw new Error("Agendamento não encontrado.");
+  const { marcarAgendamentoLido } = await import("./notificacoes");
+  await marcarAgendamentoLido(u, id);
+}
+
+/**
+ * Administrador geral: exclui o agendamento com todo o histórico (eventos, conversa e arquivos).
+ * A NF que só aguardava esta entrega sai junto; a NF já recebida continua no trâmite, sem o histórico do agendamento.
+ */
+export async function excluirAgendamento(u: Usuario, id: number) {
+  if (u.papel !== "admin") throw new Error("Só o administrador geral exclui o histórico de um agendamento.");
+  const [a] = await sql`select codigo, numero_nf, nota_id from agendamentos where id = ${id}`;
+  if (!a) throw new Error("Agendamento não encontrado.");
+  const { apagarArquivosAgendamento } = await import("./limpeza");
+  await apagarArquivosAgendamento(id);
+  await removerNotaAguardando(id);
+  const [n] = await sql`select nota_id from agendamentos where id = ${id}`;
+  await sql.begin(async (tx) => {
+    await tx`delete from agendamentos where id = ${id}`;
+    if (n?.nota_id) await registrarEvento(tx, { nota_id: n.nota_id as number, tipo: "ajuste", usuario: u, texto: `Histórico do agendamento ${a.codigo} (eventos e conversa com o fornecedor) excluído pelo administrador geral.` });
+  });
+  return { codigo: a.codigo as string, notaId: (n?.nota_id as number | null) ?? null };
 }

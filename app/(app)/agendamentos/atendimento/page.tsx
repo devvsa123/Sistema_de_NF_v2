@@ -5,6 +5,8 @@ import { conversas, mensagensDoAgendamento, NOME_STATUS_AG, obterAgendamento, po
 import { Cabecalho } from "@/components/ui";
 import { ChatAgendamento } from "@/components/ChatAgendamento";
 import { SeloAgendamento } from "@/components/SeloAgendamento";
+import { FormAcao } from "@/components/FormAcao";
+import { acaoExcluirAgendamento } from "@/app/acoes/agendamento";
 
 export const metadata = { title: "Atendimento aos fornecedores" };
 
@@ -24,7 +26,7 @@ export default async function Atendimento({ searchParams }: PageProps<"/agendame
   const pedido = Number(sp.id) || lista[0]?.id || 0;
   const [a, msgs] = pedido ? await Promise.all([obterAgendamento(u, pedido), mensagensDoAgendamento(u, pedido)]) : [null, null];
   // fornecedor: destaque para resposta do Depósito ainda não vista; Depósito: conversa esperando resposta
-  const esperando = (c: (typeof lista)[number]) => (fornecedor ? c.naoLidas > 0 && c.id !== pedido : c.ultimaDoFornecedor);
+  const esperando = (c: (typeof lista)[number]) => (fornecedor ? c.naoLidas > 0 && c.id !== pedido : c.aguardando);
 
   return (
     <div className="space-y-4">
@@ -57,9 +59,17 @@ export default async function Atendimento({ searchParams }: PageProps<"/agendame
                   <p className="text-sm font-semibold text-slate-900">{a.empresa_nome} · NF {a.numero_nf}</p>
                   <p className="text-xs text-slate-500">Entrega {a.codigo}{a.data ? ` · ${a.data.split("-").reverse().join("/")} ${a.inicio}–${a.fim}` : ""}</p>
                 </div>
-                <div className="flex items-center gap-2"><SeloAgendamento status={a.status} /><Link href={`/agendamentos/${a.id}`} className="botao-sec h-9 text-sm">Abrir o agendamento</Link></div>
+                <div className="flex flex-wrap items-center gap-2"><SeloAgendamento status={a.status} /><Link href={`/agendamentos/${a.id}`} className="botao-sec h-9 text-sm">Abrir o agendamento</Link>
+                  {u.papel === "admin" && (
+                    <FormAcao acao={acaoExcluirAgendamento} botao="Excluir histórico" classeBotao="botao-perigo h-9 px-3 text-sm"
+                      confirmar={`Excluir o agendamento ${a.codigo} (NF ${a.numero_nf}) com todo o histórico, a conversa e os arquivos? Não dá para desfazer.${a.nota_id ? " A NF continua no sistema, sem o histórico do agendamento." : ""}`}>
+                      <input type="hidden" name="id" value={a.id} /><input type="hidden" name="voltar" value="atendimento" />
+                    </FormAcao>
+                  )}
+                </div>
               </div>
               <ChatAgendamento key={a.id} id={a.id} inicial={msgs} souFornecedor={fornecedor} podeEscrever={fornecedor || atende} alto
+                ciencia={!fornecedor && a.ciente_em ? { em: new Date(a.ciente_em).toISOString(), por: a.ciente_por ?? "" } : null}
                 titulo={fornecedor ? "Fale com o Depósito" : `Conversa com ${a.empresa_nome}`} />
             </div>
           ) : null}

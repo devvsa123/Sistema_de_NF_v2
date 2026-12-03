@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { acaoConversa, acaoEnviarMensagemChat } from "@/app/acoes/agendamento";
+import { acaoCienciaAgendamento, acaoConversa, acaoEnviarMensagemChat } from "@/app/acoes/agendamento";
 import type { MensagemChat } from "@/lib/agendamento";
 import { mensagemDeErro } from "@/lib/erro-tela";
 
@@ -14,10 +14,12 @@ const hora = (iso: string) => new Date(iso).toLocaleString("pt-BR", { timeZone: 
  * Chat do agendamento, no estilo do atendimento das lojas na internet: o fornecedor fala com o Depósito por aqui
  * (sem telefone) e tudo fica registrado. A conversa se atualiza sozinha.
  */
-export function ChatAgendamento({ id, inicial, souFornecedor, podeEscrever, titulo, subtitulo, alto = false }: {
+export function ChatAgendamento({ id, inicial, souFornecedor, podeEscrever, titulo, subtitulo, alto = false, ciencia: cienciaInicial = null }: {
   id: number; inicial: MensagemChat[]; souFornecedor: boolean; podeEscrever: boolean; titulo: string; subtitulo?: string; alto?: boolean;
+  ciencia?: { em: string; por: string } | null; // Depósito: ciência dada à última mensagem do fornecedor (sem resposta)
 }) {
   const [msgs, setMsgs] = useState(inicial);
+  const [ciencia, setCiencia] = useState(cienciaInicial);
   const [texto, setTexto] = useState("");
   const [erro, setErro] = useState("");
   const [pendente, iniciar] = useTransition();
@@ -52,6 +54,20 @@ export function ChatAgendamento({ id, inicial, souFornecedor, podeEscrever, titu
     });
   }
 
+  // Depósito: a última mensagem é do fornecedor e ninguém deu ciência depois dela
+  const ultima = msgs[msgs.length - 1];
+  const aguardando = !souFornecedor && !!ultima?.fornecedor && !(ciencia && ciencia.em >= ultima.em);
+  function darCiencia() {
+    setErro("");
+    iniciar(async () => {
+      try {
+        const r = await acaoCienciaAgendamento(id);
+        if (r.erro) { setErro(r.erro); return; }
+        setCiencia({ em: r.em!, por: r.por! }); router.refresh();
+      } catch (e) { setErro(mensagemDeErro(e)); }
+    });
+  }
+
   return (
     <section id="conversa" className="cartao flex scroll-mt-20 flex-col overflow-hidden border-marinha/30">
       <div className="flex items-center gap-3 bg-marinha px-4 py-3 text-white">
@@ -79,6 +95,9 @@ export function ChatAgendamento({ id, inicial, souFornecedor, podeEscrever, titu
             </div>
           );
         })}
+        {!souFornecedor && ciencia && ultima?.fornecedor && ciencia.em >= ultima.em && (
+          <p className="text-center text-[11px] text-slate-500">✓ Ciente, sem resposta — {ciencia.por} · {hora(ciencia.em)} <span className="text-slate-400">(o fornecedor não vê)</span></p>
+        )}
         <div ref={fim} />
       </div>
       {podeEscrever ? (
@@ -97,7 +116,13 @@ export function ChatAgendamento({ id, inicial, souFornecedor, podeEscrever, titu
               className="campo min-h-11 flex-1 resize-none py-2" />
             <button type="button" className="botao h-11 px-4" disabled={pendente || !texto.trim()} onClick={() => enviar()}>{pendente ? "…" : "Enviar"}</button>
           </div>
-          <p className="mt-1 text-[11px] text-slate-400">Enter envia · Shift+Enter quebra a linha</p>
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-slate-400">Enter envia · Shift+Enter quebra a linha</p>
+            {aguardando && (
+              <button type="button" disabled={pendente} onClick={darCiencia} title="Marca a mensagem como vista, sem precisar responder. Sai de “Aguardando resposta” até o fornecedor escrever de novo."
+                className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">✓ Ciente, sem responder</button>
+            )}
+          </div>
           {erro && <p role="alert" className="mt-1 text-xs text-red-700">{erro}</p>}
         </div>
       ) : (
