@@ -6,7 +6,7 @@ import { sql } from "@/lib/db";
 import { obterNota } from "@/lib/notas";
 import { definirIdPa, etapasAtivas, podeEditarIdPa, registrarEvento } from "@/lib/fluxo";
 import {
-  buscarNoEstoque, confirmarCorrelacao, desfazerCorrelacao, importarEstoque, importarUz, salvarConfigWms, sincronizarDoGithub,
+  buscarNoEstoque, cadastrarItemManual, confirmarCorrelacao, desfazerCorrelacao, importarEstoque, importarUz, removerItemManual, salvarConfigWms, sincronizarDoGithub,
 } from "@/lib/estoque";
 import type { Estado } from "@/components/FormAcao";
 
@@ -48,6 +48,40 @@ export async function acaoDesfazerCorrelacao(_: Estado, f: FormData): Promise<Es
     await registrarEvento(sql, { nota_id: nota.id, tipo: "estoque", usuario: u, texto: `Correlação do ${rotuloItem(campo(f, "ref")).replace(/,$/, "")} com o estoque desfeita` });
     revalidatePath(`/notas/${nota.id}`);
     return { ok: "Correlação desfeita." };
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+/**
+ * Cadastra à mão um PI com a caixa-padrão (CXP), para itens que não vêm na planilha do estoque (ex.: saldo zerado).
+ * Vindo da tela da NF (id e ref), já liga o item da NF a esse PI.
+ */
+export async function acaoCadastrarItemManual(_: Estado, f: FormData): Promise<Estado> {
+  try {
+    const id = Number(f.get("id")) || 0;
+    const ctx = id ? await notaInterna(id) : null;
+    const u = ctx?.u ?? (await exigirUsuario());
+    const item = await cadastrarItemManual(u, { pi: campo(f, "pi"), descricao: campo(f, "descricao"), cxp: Number(campo(f, "cxp").replace(",", ".")) });
+    if (ctx) {
+      const ref = campo(f, "ref");
+      await confirmarCorrelacao(u, ctx.nota, ref, item.pi);
+      await registrarEvento(sql, { nota_id: ctx.nota.id, tipo: "estoque", usuario: u,
+        texto: `PI ${item.pi} (${item.descricao}) cadastrado à mão com CXP ${item.cxp} e ligado ao ${rotuloItem(ref).replace(/,$/, "")}` });
+    }
+    revalidatePath("/", "layout");
+    return { ok: ctx ? `PI ${item.pi} cadastrado (CXP ${item.cxp}) e ligado ao item da NF.` : `PI ${item.pi} cadastrado com CXP ${item.cxp}.` };
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+export async function acaoRemoverItemManual(_: Estado, f: FormData): Promise<Estado> {
+  try {
+    const u = await exigirAdmin();
+    await removerItemManual(u, campo(f, "pi"));
+    revalidatePath("/", "layout");
+    return { ok: "Item removido do cadastro manual." };
   } catch (e) {
     return { erro: msg(e) };
   }

@@ -1,21 +1,22 @@
 import { exigirAdmin } from "@/lib/auth";
 import { sql } from "@/lib/db";
-import { configWms, situacaoEstoque } from "@/lib/estoque";
+import { configWms, itensManuais, situacaoEstoque } from "@/lib/estoque";
 import { dataHora } from "@/lib/format";
 import { Cabecalho } from "@/components/ui";
 import { FormAcao } from "@/components/FormAcao";
-import { acaoEnviarEstoque, acaoEnviarUz, acaoSalvarConfigWms, acaoSincronizarGithub } from "@/app/acoes/estoque";
+import { acaoCadastrarItemManual, acaoEnviarEstoque, acaoEnviarUz, acaoRemoverItemManual, acaoSalvarConfigWms, acaoSincronizarGithub } from "@/app/acoes/estoque";
 
 export const metadata = { title: "Estoque (WMS) — Administração" };
 export const maxDuration = 60;
 
 export default async function EstoqueWms() {
   await exigirAdmin();
-  const [c, est, [uz], [contagem]] = await Promise.all([
+  const [c, est, [uz], [contagem], manuais] = await Promise.all([
     configWms(),
     situacaoEstoque(),
     sql`select valor from config where chave = 'uz_sincronizado'`,
     sql`select (select count(*)::int from mapa_itens) as aprendidas, (select count(*)::int from estoque_itens) as itens`,
+    itensManuais(),
   ]);
   const uzInfo = uz ? (JSON.parse(uz.valor) as { em: string; registros: number }) : null;
   return (
@@ -38,6 +39,42 @@ export default async function EstoqueWms() {
           </FormAcao>
         </div>
         <p className="text-xs text-slate-500">O sistema também busca a planilha no GitHub automaticamente uma vez por dia (6h).</p>
+      </section>
+
+      <section className="cartao space-y-3 p-5" id="manuais">
+        <h2 className="text-[15px] font-semibold text-slate-900">Itens cadastrados à mão ({manuais.length})</h2>
+        <p className="text-sm text-slate-600">
+          Para PI que não vêm na planilha (itens com saldo zerado no estoque) ou vêm sem CXP. O item entra no catálogo com a caixa-padrão informada,
+          para a correlação e a contagem de caixas. Se a planilha passar a trazer o PI com CXP, vale a planilha.
+        </p>
+        <FormAcao acao={acaoCadastrarItemManual} botao="Cadastrar" className="flex flex-wrap items-end gap-2 [&>p]:order-last [&>p]:basis-full" classeBotao="botao-sec">
+          <label className="w-36"><span className="rotulo">PI</span><input name="pi" required maxLength={20} className="campo font-mono" /></label>
+          <label className="min-w-56 flex-1"><span className="rotulo">Descrição</span><input name="descricao" required maxLength={300} className="campo" /></label>
+          <label className="w-36"><span className="rotulo">CXP (un. por caixa)</span><input name="cxp" required type="number" min={1} step={1} className="campo" /></label>
+        </FormAcao>
+        <p className="text-xs text-slate-500">Cadastrar de novo um PI já cadastrado corrige a descrição e a CXP. Também é possível cadastrar direto na tela da NF, ao escolher o item do estoque.</p>
+        {manuais.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="tabela">
+              <thead><tr><th>PI</th><th>Descrição</th><th className="text-right">CXP</th><th>Cadastrado por</th><th /></tr></thead>
+              <tbody>
+                {manuais.map((m) => (
+                  <tr key={m.pi}>
+                    <td className="font-mono text-xs">{m.pi}</td>
+                    <td>{m.descricao}{m.na_planilha && <span className="block text-xs text-amber-700">A planilha já traz este PI com CXP: vale a da planilha.</span>}</td>
+                    <td className="text-right tabular-nums">{m.cxp}</td>
+                    <td className="whitespace-nowrap text-xs text-slate-500">{m.criado_por ?? "—"} · {dataHora(m.atualizado_em)}</td>
+                    <td>
+                      <FormAcao acao={acaoRemoverItemManual} botao="Remover" classeBotao="text-xs text-red-600 hover:underline cursor-pointer">
+                        <input type="hidden" name="pi" value={m.pi} />
+                      </FormAcao>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="cartao space-y-3 p-5">

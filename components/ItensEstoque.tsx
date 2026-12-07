@@ -90,12 +90,12 @@ export async function ItensEstoque({ nota, podeCorrigir }: { nota: Nota; podeCor
                     {l.item ? <><span className="font-mono text-xs text-slate-500">{l.item.pi}</span> <span className="text-slate-800">{l.item.descricao}</span></>
                       : <span className="text-red-700">{l.confianca === "media" ? "Mais de uma opção — escolha" : "Nenhum item correspondente no estoque"}</span>}
                     {podeCorrigir && (
-                      <div><CorrigirCorrelacao id={nota.id} refItem={l.ref} candidatos={l.candidatos.map(({ pi, descricao, cxp }) => ({ pi, descricao, cxp }))} confirmada={l.confianca === "confirmada"}
+                      <div><CorrigirCorrelacao id={nota.id} refItem={l.ref} candidatos={l.candidatos.map(({ pi, descricao, cxp, manual }) => ({ pi, descricao, cxp, manual }))} confirmada={l.confianca === "confirmada"} descricaoNf={l.descricao}
                         rotulo={l.item ? (l.confianca === "media" ? "Confirmar ou trocar" : "Trocar") : "Escolher item do estoque"} /></div>
                     )}
                   </td>
                   <td><span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${cor}`}>{rot}</span></td>
-                  <td className="text-right tabular-nums">{l.item?.cxp ?? "—"}</td>
+                  <td className="text-right tabular-nums">{l.item?.cxp ?? "—"}{l.item?.manual && <span className="block text-[10px] text-slate-400" title="Caixa-padrão cadastrada à mão (o PI não vem na planilha do estoque)">manual</span>}</td>
                   <td className="text-right tabular-nums">{l.caixas ? l.caixas.cheias : "—"}</td>
                   <td className="whitespace-nowrap text-right tabular-nums">{l.caixas ? (l.caixas.fracionada ? `1 cx c/ ${qtd(l.caixas.fracionada)}` : "—") : "—"}</td>
                   <td className="text-right font-semibold tabular-nums">{l.caixas ? l.caixas.total : "—"}</td>

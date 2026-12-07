@@ -5,7 +5,7 @@
  * Na comparação, o tipo de peça (primeira palavra do item do estoque) e o tamanho precisam bater.
  */
 
-export type ItemEstoque = { pi: string; descricao: string; cxp: number | null };
+export type ItemEstoque = { pi: string; descricao: string; cxp: number | null; manual?: boolean }; // manual: cadastrado à mão (fora da planilha)
 export type Confianca = "pi" | "confirmada" | "alta" | "media" | "nenhuma";
 export type Candidato = ItemEstoque & { pontos: number };
 export type Correlacao = { confianca: Confianca; item: ItemEstoque | null; candidatos: Candidato[] };

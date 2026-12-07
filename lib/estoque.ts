@@ -73,11 +73,56 @@ export async function importarEstoque(arquivo: Uint8Array, origem: string) {
   const lista = [...itens.values()];
   await sql.begin(async (tx) => {
     await tx`delete from estoque_itens`;
+    await tx`delete from nota_caixas`; // CXP pode ter mudado: as caixas das NF são recalculadas
     for (let i = 0; i < lista.length; i += 1000) await tx`insert into estoque_itens ${tx(lista.slice(i, i + 1000), "pi", "descricao", "cxp")}`;
     await tx`insert into config (chave, valor) values ('estoque_sincronizado', ${JSON.stringify({ em: new Date().toISOString(), origem, linhas: linhas.length - 1, itens: lista.length, semCxp: lista.filter((x) => !x.cxp).length })})
              on conflict (chave) do update set valor = excluded.valor`;
   });
   return { linhas: linhas.length - 1, itens: lista.length };
+}
+
+/**
+ * Catálogo usado pelo sistema: a planilha do WMS mais os itens cadastrados à mão. O cadastro manual vale quando a planilha
+ * não traz o PI (ex.: item com saldo zerado) ou o traz sem CXP; se a planilha trouxer o PI com CXP, vale a planilha.
+ */
+const CATALOGO = () => sql`(
+  select e.pi, e.descricao, e.cxp, false as manual from estoque_itens e
+  where e.cxp is not null or not exists (select 1 from estoque_itens_manuais m where m.pi = e.pi)
+  union all
+  select m.pi, m.descricao, m.cxp, true as manual from estoque_itens_manuais m
+  where not exists (select 1 from estoque_itens e where e.pi = m.pi and e.cxp is not null))`;
+
+export type ItemManual = { pi: string; descricao: string; cxp: number; criado_por: string | null; atualizado_em: Date; na_planilha: boolean };
+
+export async function itensManuais() {
+  return sql<ItemManual[]>`select m.pi, m.descricao, m.cxp, m.criado_por, m.atualizado_em,
+      exists (select 1 from estoque_itens e where e.pi = m.pi and e.cxp is not null) as na_planilha
+    from estoque_itens_manuais m order by m.atualizado_em desc`;
+}
+
+/** Cadastra (ou corrige) um PI com a caixa-padrão, à mão. */
+export async function cadastrarItemManual(u: Usuario, d: { pi: string; descricao: string; cxp: number }) {
+  if (u.papel !== "admin" && u.papel !== "interno") throw new Error("Seu perfil não cadastra itens do estoque.");
+  const pi = d.pi.trim().toUpperCase().replace(/\s+/g, "");
+  if (!/^[0-9A-Z.\-]{3,20}$/.test(pi)) throw new Error("Informe o PI (só números, letras, ponto ou hífen).");
+  const descricao = d.descricao.replace(/\s+/g, " ").trim().slice(0, 300);
+  if (descricao.length < 3) throw new Error("Informe a descrição do item.");
+  const cxp = Math.round(Number(d.cxp));
+  if (!(cxp > 0 && cxp <= 100000)) throw new Error("Informe a quantidade da caixa-padrão (CXP): quantas unidades vão em cada caixa.");
+  const [e] = await sql`select cxp from estoque_itens where pi = ${pi} and cxp is not null`;
+  if (e) throw new Error(`O PI ${pi} já está na planilha do estoque com CXP ${e.cxp}. Não é preciso cadastrar à mão.`);
+  await sql`insert into estoque_itens_manuais (pi, descricao, cxp, criado_por) values (${pi}, ${descricao}, ${cxp}, ${u.nome})
+            on conflict (pi) do update set descricao = excluded.descricao, cxp = excluded.cxp, criado_por = excluded.criado_por, atualizado_em = now()`;
+  await sql`delete from nota_caixas`; // as caixas das NF são recalculadas com o novo CXP
+  return { pi, descricao, cxp };
+}
+
+export async function removerItemManual(u: Usuario, pi: string) {
+  if (u.papel !== "admin") throw new Error("Só o administrador geral remove itens cadastrados à mão.");
+  await sql`delete from estoque_itens_manuais where pi = ${pi}`;
+  // correlações com um PI que saiu do catálogo deixam de valer
+  await sql`delete from mapa_itens where pi = ${pi} and not exists (select 1 from estoque_itens where pi = ${pi})`;
+  await sql`delete from nota_caixas`;
 }
 
 export async function situacaoEstoque() {
@@ -91,10 +136,10 @@ export async function buscarNoEstoque(q: string) {
   if (!termo) return [];
   const partes = termo.toUpperCase().split(/\s+/).slice(0, 6);
   const cond = partes.map((p) => sql`(e.pi = ${p} or unaccent(upper(e.descricao)) like ${"%" + p.normalize("NFD").replace(/[̀-ͯ]/g, "") + "%"})`).reduce((a, b) => sql`${a} and ${b}`);
-  return sql<ItemEstoque[]>`select pi, descricao, cxp from estoque_itens e where ${cond} order by descricao limit 30`;
+  return sql<ItemEstoque[]>`select pi, descricao, cxp, manual from ${CATALOGO()} e where ${cond} order by descricao limit 30`;
 }
 
-const catalogo = cache(async () => indexar(await sql<ItemEstoque[]>`select pi, descricao, cxp from estoque_itens`));
+const catalogo = cache(async () => indexar(await sql<ItemEstoque[]>`select pi, descricao, cxp, manual from ${CATALOGO()} c`));
 
 // ------------------------------------------------------------------ correlação dos itens da NF
 
@@ -154,17 +199,22 @@ function linhaPorRef(nota: { itens: ItemNF[] | null }, ref: string) {
 export async function confirmarCorrelacao(u: Usuario, nota: { emit_cnpj: string; itens: ItemNF[] | null }, ref: string, pi: string) {
   const item = linhaPorRef(nota, ref);
   if (!item) throw new Error("Item não encontrado na NF.");
-  const [e] = await sql`select pi from estoque_itens where pi = ${pi.trim().toUpperCase()}`;
-  if (!e) throw new Error(`O PI ${pi} não existe no catálogo do estoque.`);
+  const [e] = await sql`select pi from ${CATALOGO()} c where pi = ${pi.trim().toUpperCase()}`;
+  if (!e) throw new Error(`O PI ${pi} não existe no catálogo do estoque. Se o item está zerado e por isso não vem na planilha, cadastre o PI e a caixa-padrão à mão.`);
   for (const chave of chavesAprendizado(item))
     await sql`insert into mapa_itens (emit_cnpj, chave, pi, por) values (${nota.emit_cnpj}, ${chave}, ${e.pi}, ${u.nome})
               on conflict (emit_cnpj, chave) do update set pi = excluded.pi, por = excluded.por, em = now()`;
+  await limparCaixasDoFornecedor(nota.emit_cnpj);
 }
+
+/** A correlação vale para todas as NF do fornecedor: as caixas guardadas delas são recalculadas. */
+const limparCaixasDoFornecedor = (cnpj: string) => sql`delete from nota_caixas where nota_id in (select id from notas where emit_cnpj = ${cnpj})`;
 
 export async function desfazerCorrelacao(nota: { emit_cnpj: string; itens: ItemNF[] | null }, ref: string) {
   const item = linhaPorRef(nota, ref);
   if (!item) return;
   await sql`delete from mapa_itens where emit_cnpj = ${nota.emit_cnpj} and chave in ${sql(chavesAprendizado(item))}`;
+  await limparCaixasDoFornecedor(nota.emit_cnpj);
 }
 
 // ------------------------------------------------------------------ alocação das UZ (paletes) no WMS
