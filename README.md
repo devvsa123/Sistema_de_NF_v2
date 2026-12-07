@@ -2,6 +2,8 @@
 
 Substitui o sistema antigo em Streamlit + Google Planilhas (`controledepfard-v2`).
 
+> Como o sistema foi construído, em que ordem e como replicá-lo: veja [docs/HISTORICO.md](docs/HISTORICO.md).
+
 - **Next.js** (hospedagem gratuita na Vercel) + **Postgres** (gratuito no Neon)
 - Cadastro de NF pelo **XML da NF-e** ou pelo **PDF da consulta no Portal da NF-e** (um ou vários arquivos), com dados e itens extraídos automaticamente
 - **Fila de trabalho** por etapa, com semáforo de prazo e tramitação em lote
@@ -87,6 +89,5 @@ npm run dev
 
 ## Ainda não incluído
 
-- Agendamento de entregas (próxima etapa)
 - Geração do relatório de perícia em `.docx`
 - Análise das observações (aba “Análise de Problemas” do sistema antigo)
