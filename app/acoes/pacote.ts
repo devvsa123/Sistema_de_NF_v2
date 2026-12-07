@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { exigirUsuario } from "@/lib/auth";
 import { etapasAtivas, etapasDoUsuario, vizinhos } from "@/lib/fluxo";
 import { obterNota } from "@/lib/notas";
-import { confirmarPacote, verificarPacote } from "@/lib/pacote";
+import { confirmarPacote, desfazerDispensa, dispensarPendencias, verificarPacote } from "@/lib/pacote";
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : "Erro inesperado.");
 
@@ -36,6 +36,29 @@ export async function acaoConfirmarPacote(notaId: number, recebidos: { id: numbe
     await confirmarPacote(u, Number(notaId), lista, String(historicoSha ?? ""));
     revalidatePath(`/notas/${notaId}`);
     return { ok: true };
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+/** Administrador geral: dispensa pendências do pacote final, com o motivo (fica no histórico). */
+export async function acaoDispensarPendencias(notaId: number, textos: string[], motivo: string) {
+  try {
+    const u = await permitido(Number(notaId));
+    await dispensarPendencias(u, Number(notaId), (Array.isArray(textos) ? textos : []).slice(0, 50).map(String), String(motivo ?? ""));
+    revalidatePath(`/notas/${notaId}`);
+    return await verificarPacote(Number(notaId));
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+export async function acaoDesfazerDispensa(notaId: number, dispensaId: number) {
+  try {
+    const u = await permitido(Number(notaId));
+    await desfazerDispensa(u, Number(notaId), Number(dispensaId));
+    revalidatePath(`/notas/${notaId}`);
+    return await verificarPacote(Number(notaId));
   } catch (e) {
     return { erro: msg(e) };
   }

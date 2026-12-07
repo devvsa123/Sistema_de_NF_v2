@@ -223,6 +223,20 @@ export function nomeDoCampo(c: CampoAssinatura) {
  * Check-list geral da NF: os documentos obrigatórios de todas as etapas (o que já foi e o que falta) e,
  * nos documentos anexados, as assinaturas que ainda faltam (campos de assinatura vazios).
  */
+/** Pendências do pacote final dispensadas pelo administrador geral (lib/pacote.ts), por NF. */
+async function dispensasDoPacote(ids: number[]) {
+  const mapa = new Map<number, string[]>();
+  if (!ids.length) return mapa;
+  for (const r of await sql<{ nota_id: number; texto: string }[]>`select nota_id, texto from pacote_dispensas where nota_id in ${sql(ids)}`)
+    mapa.set(r.nota_id, [...(mapa.get(r.nota_id) ?? []), r.texto]);
+  return mapa;
+}
+/** A dispensa cobre este campo de assinatura vazio do documento? (texto do pacote: "Tipo (arquivo): falta assinar A, B.") */
+const campoDispensado = (textos: string[], arquivo: string, c: CampoAssinatura) =>
+  textos.some((t) => t.includes(`(${arquivo}): falta assinar`) && t.includes(c.rotulo || c.nome));
+const invalidaDispensada = (textos: string[], arquivo: string) => textos.some((t) => t.includes(`(${arquivo}): há assinatura que não confere`));
+const anexoDispensado = (textos: string[], tipo: string) => textos.some((t) => t.startsWith(`Falta anexar: ${tipo}`));
+
 export async function checklistDaNota(nota: { id: number; status: string; etapa_id: number | null }): Promise<ChecklistNF> {
   const { etapasAtivas } = await import("./fluxo");
   const [etapas, { tipos, regras }, [sm]] = await Promise.all([etapasAtivas(), regrasDocumentos(), sql`select sob_medida, sm_modalidade, categoria from notas where id = ${nota.id}`]);
@@ -243,6 +257,8 @@ export async function checklistDaNota(nota: { id: number; status: string; etapa_
     await sql`update documentos set campos = ${sql.json(d.campos as never)} where id = ${d.id}`;
   }
   const entregues = new Set(docs.filter((d) => valido(d)).map((d) => d.tipo_id));
+  const dispensas = (await dispensasDoPacote([nota.id])).get(nota.id) ?? [];
+  for (const t of tipos) if (anexoDispensado(dispensas, t.nome)) entregues.add(t.id);
   const iAtual = etapas.findIndex((e) => e.id === nota.etapa_id);
   const encerrada = nota.status !== "em_tramite" && nota.status !== "reprovada";
   const lista = etapas.map((e, i) => ({
@@ -252,8 +268,9 @@ export async function checklistDaNota(nota: { id: number; status: string; etapa_
   })).filter((e) => e.itens.length);
   const assinaturas = docs.filter((d) => !dispensa(d.tipo)).map((d) => ({
     id: d.id, tipo: d.tipo, nome: d.nome_arquivo,
-    faltam: (d.campos ?? []).filter((c) => !c.assinado && campoExigido(c) && !(d.tipo === TIPO_NF && campoDispensadoNaModalidade(c, modalidade))).map(nomeDoCampo),
-    invalida: d.assinaturas.some((a) => !a.integra),
+    faltam: (d.campos ?? []).filter((c) => !c.assinado && campoExigido(c) && !(d.tipo === TIPO_NF && campoDispensadoNaModalidade(c, modalidade))
+      && !campoDispensado(dispensas, d.nome_arquivo, c)).map(nomeDoCampo),
+    invalida: d.assinaturas.some((a) => !a.integra) && !invalidaDispensada(dispensas, d.nome_arquivo),
   })).filter((d) => d.faltam.length || d.invalida);
   // um documento obrigatório conta uma vez, mesmo exigido em mais de uma etapa
   const faltamTipos = new Set(lista.flatMap((e) => e.itens.filter((x) => !x.ok).map((x) => x.tipo)));
@@ -334,9 +351,10 @@ export async function pendenciasAteAgora(notas: { id: number; status: string; et
   const { etapasAtivas } = await import("./fluxo");
   const [etapas, { tipos, regras }] = await Promise.all([etapasAtivas(), regrasDocumentos()]);
   const ids = ativas.map((n) => n.id);
-  const docs = await sql<{ id: number; nota_id: number; tipo_id: number; tipo: string; mime: string; exige_assinatura: boolean; assinaturas: Assinatura[]; campos: CampoAssinatura[] | null; arquivo_excluido_em: Date | null }[]>`
-    select d.id, d.nota_id, d.tipo_id, t.nome as tipo, d.mime, t.exige_assinatura, d.assinaturas, d.campos, d.arquivo_excluido_em
+  const docs = await sql<{ id: number; nota_id: number; tipo_id: number; tipo: string; nome_arquivo: string; mime: string; exige_assinatura: boolean; assinaturas: Assinatura[]; campos: CampoAssinatura[] | null; arquivo_excluido_em: Date | null }[]>`
+    select d.id, d.nota_id, d.tipo_id, t.nome as tipo, d.nome_arquivo, d.mime, t.exige_assinatura, d.assinaturas, d.campos, d.arquivo_excluido_em
     from documentos d join tipos_documento t on t.id = d.tipo_id where d.nota_id in ${sql(ids)} and d.removido_em is null`;
+  const dispensasPacote = await dispensasDoPacote(ids);
   // PDFs antigos sem os campos lidos: lê alguns por vez (os demais nas próximas aberturas da fila)
   let lidos = 0;
   for (const d of docs) {
@@ -361,16 +379,18 @@ export async function pendenciasAteAgora(notas: { id: number; status: string; et
     const dispensa = (tipo: string) => !!n.sob_medida && dispensadoSobMedida(tipo);
     const meus = docs.filter((d) => d.nota_id === n.id && !dispensa(d.tipo));
     const entregues = new Set(meus.filter((d) => valido(d)).map((d) => d.tipo_id));
+    const dispensas = dispensasPacote.get(n.id) ?? [];
+    for (const t of tipos) if (anexoDispensado(dispensas, t.nome)) entregues.add(t.id);
     const faltaDocs = [...new Set(regras.filter((r) => devidas.has(r.etapa_id) && !entregues.has(r.tipo_id))
       .map((r) => tipos.find((t) => t.id === r.tipo_id)).filter((t): t is TipoDocumento => !!t && t.ativo && !dispensa(t.nome))
       .sort((a, b) => a.ordem - b.ordem).map((t) => curto(t.nome)))];
     const faltaAss: string[] = [];
     for (const d of meus) {
-      if (d.assinaturas.some((a) => !a.integra)) faltaAss.push(`assinatura que não confere (${curto(d.tipo)})`);
+      if (d.assinaturas.some((a) => !a.integra) && !invalidaDispensada(dispensas, d.nome_arquivo)) faltaAss.push(`assinatura que não confere (${curto(d.tipo)})`);
       // NF sob medida: o certificado segue a ordem própria (quadro de assinaturas no topo da fila)
       const campos = n.sob_medida && d.tipo === TIPO_NF ? [] : d.campos ?? [];
       for (const c of campos) {
-        if (c.assinado || !campoExigido(c)) continue;
+        if (c.assinado || !campoExigido(c) || campoDispensado(dispensas, d.nome_arquivo, c)) continue;
         const i = etapaDoCampo(c, etapas);
         if (i >= 0 && i <= iAtual) faltaAss.push(`${nomeDoCampo(c)} (${curto(d.tipo)})`);
       }

@@ -269,7 +269,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
 
       {interno && !mapa && <EntregaFalta nota={nota} u={u} />}
       {interno && !mapa && <PrioridadesNota nota={nota} admin={u.papel === "admin"} />}
-      {pacoteFinal && <PacoteFinal notaId={nota.id} numero={nota.numero} empresa={nota.emit_nome} obrigatorio={await exigePacoteFinal()} />}
+      {pacoteFinal && <PacoteFinal notaId={nota.id} numero={nota.numero} empresa={nota.emit_nome} obrigatorio={await exigePacoteFinal()} admin={u.papel === "admin"} />}
       {interno && <DocumentosNota nota={nota} podeAnexar={u.papel === "admin" || (u.papel === "interno" && nota.status !== "finalizada")} ehAdmin={u.papel === "admin"} usuarioId={u.id} escolheModalidade={podeEscolherModalidade(u, etapas)} liberacao={liberacao} />}
 
       {(recebedor || docsReceb.length > 0) && (

@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { zipSync } from "fflate";
-import { acaoConfirmarPacote, acaoVerificarPacote } from "@/app/acoes/pacote";
+import { acaoConfirmarPacote, acaoDesfazerDispensa, acaoDispensarPendencias, acaoVerificarPacote } from "@/app/acoes/pacote";
 import { acaoTramitar } from "@/app/acoes/notas";
-import type { ArquivoPacote } from "@/lib/pacote";
+import type { ArquivoPacote, DispensaPacote } from "@/lib/pacote";
 import { dataHora } from "@/lib/format";
 
 /**
@@ -14,13 +14,15 @@ import { dataHora } from "@/lib/format";
  * Só depois a NF pode ser finalizada; ao finalizar, os arquivos são excluídos do sistema.
  */
 
-type Verif = { arquivos: ArquivoPacote[]; pendencias: string[]; conferido: { em: Date; por: string } | null; obrigatorio: boolean };
+type Verif = { arquivos: ArquivoPacote[]; pendencias: string[]; conferido: { em: Date; por: string } | null; obrigatorio: boolean; dispensadas: DispensaPacote[] };
+// pendências que o administrador não pode dispensar (falta o próprio arquivo): mesma regra de lib/pacote
+const dispensavel = (t: string) => !/o arquivo já foi excluído|não tem documentos anexados|excluído do sistema|não encontrado/i.test(t);
 type Baixado = { recebidos: { id: number; sha256: string }[]; historicoSha: string; nomeZip: string };
 
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 const seguro = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\w.\- ()]+/g, "_").replace(/\s+/g, " ").trim();
 
-export function PacoteFinal({ notaId, numero, empresa, obrigatorio }: { notaId: number; numero: string; empresa: string; obrigatorio: boolean }) {
+export function PacoteFinal({ notaId, numero, empresa, obrigatorio, admin = false }: { notaId: number; numero: string; empresa: string; obrigatorio: boolean; admin?: boolean }) {
   const [aberto, setAberto] = useState(obrigatorio);
   if (!aberto)
     return (
@@ -32,10 +34,12 @@ export function PacoteFinal({ notaId, numero, empresa, obrigatorio }: { notaId: 
         <button type="button" className="botao-sec h-9 text-sm" onClick={() => setAberto(true)}>Abrir pacote final</button>
       </section>
     );
-  return <Painel notaId={notaId} numero={numero} empresa={empresa} obrigatorio={obrigatorio} />;
+  return <Painel notaId={notaId} numero={numero} empresa={empresa} obrigatorio={obrigatorio} admin={admin} />;
 }
 
-function Painel({ notaId, numero, empresa, obrigatorio }: { notaId: number; numero: string; empresa: string; obrigatorio: boolean }) {
+function Painel({ notaId, numero, empresa, obrigatorio, admin }: { notaId: number; numero: string; empresa: string; obrigatorio: boolean; admin: boolean }) {
+  const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
+  const [motivo, setMotivo] = useState("");
   const [v, setV] = useState<Verif | null>(null);
   const [erro, setErro] = useState("");
   const [etapa, setEtapa] = useState<"" | "baixando" | "confirmando" | "finalizando">("");
@@ -112,6 +116,25 @@ function Painel({ notaId, numero, empresa, obrigatorio }: { notaId: number; nume
     router.refresh();
   }
 
+  async function dispensar() {
+    setEtapa("confirmando"); setErro("");
+    const r = await acaoDispensarPendencias(notaId, [...marcadas], motivo);
+    setEtapa("");
+    if ("erro" in r && r.erro) { setErro(r.erro); return; }
+    setV(r as Verif); setMarcadas(new Set()); setMotivo(""); setBaixado(null);
+    router.refresh();
+  }
+
+  async function desfazer(id: number) {
+    if (!window.confirm("Desfazer esta dispensa? A pendência volta a impedir o pacote final.")) return;
+    setEtapa("confirmando"); setErro("");
+    const r = await acaoDesfazerDispensa(notaId, id);
+    setEtapa("");
+    if ("erro" in r && r.erro) { setErro(r.erro); return; }
+    setV(r as Verif); setBaixado(null);
+    router.refresh();
+  }
+
   async function finalizar() {
     if (!window.confirm(`Finalizar a NF ${numero}? Os arquivos dos documentos serão excluídos do sistema (ficam no pacote que você baixou). O histórico da NF continua no sistema.`)) return;
     setEtapa("finalizando"); setErro("");
@@ -143,11 +166,50 @@ function Painel({ notaId, numero, empresa, obrigatorio }: { notaId: number; nume
             <li className="px-3 py-2 text-xs text-slate-500">+ Histórico da NF em PDF (gerado na hora) e a lista de conferência dos arquivos.</li>
           </ul>
 
+          {v.dispensadas.length > 0 && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <p className="font-semibold">Pendências dispensadas pelo administrador geral</p>
+              <ul className="mt-1 space-y-1">
+                {v.dispensadas.map((d) => (
+                  <li key={d.id}>
+                    {d.texto} <span className="text-xs text-amber-800">— {d.por}, {dataHora(d.em)}. Motivo: {d.motivo}</span>
+                    {admin && <button type="button" className="ml-2 text-xs font-medium underline" disabled={!!etapa} onClick={() => desfazer(d.id)}>desfazer</button>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {v.pendencias.length > 0 ? (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
               <p className="font-semibold">Resolva antes de baixar o pacote:</p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5">{v.pendencias.map((p) => <li key={p}>{p}</li>)}</ul>
+              {admin ? (
+                <ul className="mt-1 space-y-1">
+                  {v.pendencias.map((p) => (
+                    <li key={p}>
+                      <label className="flex items-start gap-2">
+                        <input type="checkbox" className="mt-1" disabled={!dispensavel(p)} checked={marcadas.has(p)}
+                          onChange={(e) => setMarcadas((m) => { const n = new Set(m); if (e.target.checked) n.add(p); else n.delete(p); return n; })} />
+                        <span>{p}{!dispensavel(p) && <span className="text-xs text-red-600"> (não pode ser dispensada: falta o próprio arquivo)</span>}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              ) : <ul className="mt-1 list-disc space-y-0.5 pl-5">{v.pendencias.map((p) => <li key={p}>{p}</li>)}</ul>}
               <button type="button" className="mt-2 text-xs font-medium underline" onClick={carregar}>Conferir de novo</button>
+              {admin && v.pendencias.some(dispensavel) && (
+                <div className="mt-3 rounded-md border border-red-200 bg-white p-3 text-slate-800">
+                  <p className="text-sm font-semibold">Administrador geral: dispensar pendência</p>
+                  <p className="mt-0.5 text-xs text-slate-600">Use quando a pendência já foi resolvida fora do sistema (ex.: o Gestor assinou pelo gov.br e o sistema não reconheceu o campo dele no certificado). Marque a(s) pendência(s) acima e explique o motivo: a dispensa e o motivo vão para o histórico da NF e para o pacote.</p>
+                  <div className="mt-2 flex flex-wrap items-end gap-2">
+                    <label className="block min-w-64 flex-1"><span className="rotulo">Motivo *</span>
+                      <input className="campo" maxLength={500} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="ex.: Gestor de Bens Patrimoniais assinou pelo gov.br (assinatura válida no documento)" /></label>
+                    <button type="button" className="botao-perigo h-10 text-sm" disabled={!!etapa || !marcadas.size || motivo.trim().length < 5} onClick={dispensar}>
+                      Dispensar {marcadas.size > 1 ? `${marcadas.size} pendências` : "pendência"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : v.conferido ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5">

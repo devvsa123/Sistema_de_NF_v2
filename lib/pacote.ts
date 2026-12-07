@@ -17,7 +17,14 @@ import type { ItemNF } from "./nfe";
  */
 
 export type ArquivoPacote = { id: number; tipo: string; nome: string; sha256: string; tamanho: number; mime: string; assinaturas: string[] };
-export type VerificacaoPacote = { arquivos: ArquivoPacote[]; pendencias: string[]; conferido: { em: Date; por: string } | null; obrigatorio: boolean };
+export type DispensaPacote = { id: number; texto: string; motivo: string; por: string; em: Date };
+export type VerificacaoPacote = {
+  arquivos: ArquivoPacote[]; pendencias: string[]; conferido: { em: Date; por: string } | null; obrigatorio: boolean;
+  dispensadas: DispensaPacote[]; // pendências que o administrador geral dispensou (não impedem mais o pacote)
+};
+
+/** O administrador pode dispensar a pendência? Não quando falta o próprio arquivo (não haveria o que baixar). */
+export const pendenciaDispensavel = (t: string) => !/o arquivo já foi excluído|não tem documentos anexados|excluído do sistema|não encontrado/i.test(t);
 
 /** Documentos atuais da NF e o que impede o pacote (campo de assinatura vazio, assinatura que não confere...). */
 export async function verificarPacote(notaId: number): Promise<VerificacaoPacote> {
@@ -58,7 +65,11 @@ export async function verificarPacote(notaId: number): Promise<VerificacaoPacote
   }
   const conferido = n.pacote_conferido_em && pacoteConfere(n.pacote_docs as { id: number; sha256: string }[] | null, arquivos)
     ? { em: n.pacote_conferido_em as Date, por: n.pacote_conferido_por as string } : null;
-  return { arquivos, pendencias: pend, conferido, obrigatorio: await exigePacoteFinal() };
+  // dispensas do administrador geral: valem para o texto exato da pendência atual
+  const dispensas = await sql<DispensaPacote[]>`select id, texto, motivo, por, em from pacote_dispensas where nota_id = ${notaId} order by em`;
+  const dispensadas = dispensas.filter((d) => pend.includes(d.texto) && pendenciaDispensavel(d.texto));
+  const abertas = pend.filter((p) => !dispensadas.some((d) => d.texto === p));
+  return { arquivos, pendencias: abertas, conferido, obrigatorio: await exigePacoteFinal(), dispensadas };
 }
 
 /** O pacote conferido corresponde exatamente aos documentos atuais (nada entrou, saiu ou mudou depois)? */
@@ -83,6 +94,36 @@ export async function confirmarPacote(u: Usuario, notaId: number, recebidos: { i
         + v.arquivos.map((a) => `${a.tipo}: ${a.nome} (SHA-256 ${a.sha256.slice(0, 16)}…)`).join("; "),
     });
   });
+}
+
+/**
+ * Administrador geral: dispensa pendências do pacote final (ex.: o Gestor assinou pelo gov.br, fora do sistema, e o campo
+ * do certificado aparece como não assinado). Fica no histórico da NF, com o motivo.
+ */
+export async function dispensarPendencias(u: Usuario, notaId: number, textos: string[], motivo: string) {
+  if (u.papel !== "admin") throw new Error("Só o administrador geral dispensa pendências do pacote final.");
+  const m = motivo.trim().slice(0, 500);
+  if (m.length < 5) throw new Error("Explique o motivo da dispensa (vai para o histórico da NF).");
+  const v = await verificarPacote(notaId);
+  const escolhidas = [...new Set(textos)].filter((t) => v.pendencias.includes(t));
+  if (!escolhidas.length) throw new Error("Escolha a(s) pendência(s) a dispensar (a lista pode ter mudado: confira de novo).");
+  const bloqueadas = escolhidas.filter((t) => !pendenciaDispensavel(t));
+  if (bloqueadas.length) throw new Error(`Esta pendência não pode ser dispensada, porque falta o próprio arquivo: ${bloqueadas.join(" ")}`);
+  await sql.begin(async (tx) => {
+    for (const t of escolhidas)
+      await tx`insert into pacote_dispensas (nota_id, texto, motivo, por) values (${notaId}, ${t}, ${m}, ${u.nome})
+               on conflict (nota_id, texto) do update set motivo = excluded.motivo, por = excluded.por, em = now()`;
+    await registrarEvento(tx, { nota_id: notaId, tipo: "ajuste", usuario: u,
+      texto: `Pendência(s) do pacote final dispensada(s) pelo administrador geral: ${escolhidas.join(" ")} Motivo: ${m}` });
+  });
+}
+
+/** Administrador geral: desfaz uma dispensa (a pendência volta a impedir o pacote). */
+export async function desfazerDispensa(u: Usuario, notaId: number, dispensaId: number) {
+  if (u.papel !== "admin") throw new Error("Só o administrador geral desfaz a dispensa.");
+  const [d] = await sql`delete from pacote_dispensas where id = ${dispensaId} and nota_id = ${notaId} returning texto`;
+  if (!d) throw new Error("Dispensa não encontrada.");
+  await registrarEvento(sql, { nota_id: notaId, tipo: "ajuste", usuario: u, texto: `Dispensa desfeita: a pendência volta a impedir o pacote final: ${d.texto}` });
 }
 
 /** A finalização exige o pacote final? (Administração → Documentos da NF; desligada enquanto houver NF do trâmite antigo) */
