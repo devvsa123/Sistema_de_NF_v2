@@ -7,6 +7,7 @@ import { EnviarDocumento } from "./EnviarDocumento";
 import { BotaoDocumentos } from "./DocumentosProcesso";
 import { acaoRemoverDocumento } from "@/app/acoes/documentos";
 import { ModalidadeSobMedida } from "./ModalidadeSobMedida";
+import { DispensarObrigacoes } from "./DispensarObrigacoes";
 
 const tamanho = (b: number) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
@@ -50,7 +51,8 @@ export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, esc
           substituir (remover o anterior) e emitir de novo os documentos do seu setor nesta NF, mesmo com ela em outra etapa.
         </p>
       )}
-      <ChecklistNota c={check} notaId={nota.id} escolhe={!!escolheModalidade && nota.status === "em_tramite"} />
+      <ChecklistNota c={check} notaId={nota.id} escolhe={!!escolheModalidade && nota.status === "em_tramite"}
+        admin={ehAdmin} emAndamento={nota.status === "em_tramite" || nota.status === "reprovada"} />
 
       {!docs.length ? <p className="mt-3 text-sm text-slate-500">Nenhum documento anexado.</p> : (
         <div className="mt-3 space-y-4">
@@ -106,7 +108,7 @@ export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, esc
 }
 
 /** Check-list geral: documentos obrigatórios de todas as etapas e as assinaturas que faltam nos documentos anexados. */
-function ChecklistNota({ c, notaId, escolhe }: { c: ChecklistNF; notaId: number; escolhe: boolean }) {
+function ChecklistNota({ c, notaId, escolhe, admin, emAndamento }: { c: ChecklistNF; notaId: number; escolhe: boolean; admin: boolean; emAndamento: boolean }) {
   const aviso = c.sobMedida && (
     <div className="mt-2 space-y-1.5 rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-900 ring-1 ring-violet-200">
       <p><strong>NF sob medida:</strong> TAV, Check-list da Contagem, Relatório e Parecer não são obrigatórios (o material é entregue direto ao usuário). Podem ser anexados normalmente.</p>
@@ -114,7 +116,15 @@ function ChecklistNota({ c, notaId, escolhe }: { c: ChecklistNF; notaId: number;
         : <p><strong>Modalidade do certificado:</strong> {c.modalidade === "assinado" ? "já assinado (só faltam Fiel de Suprimentos e Gestor)" : c.modalidade === "tramitar" ? "tramitar para assinaturas (Estocagem → Perícia → Fiel de Suprimentos → Gestor)" : <span className="font-semibold text-amber-700">aguardando o Controle escolher</span>}</p>}
     </div>
   );
-  if (!c.etapas.length && !c.assinaturas.length) return aviso ? <div className="mt-4">{aviso}</div> : null;
+  if (!c.etapas.length && !c.assinaturas.length && !c.dispensas.length) return aviso ? <div className="mt-4">{aviso}</div> : null;
+  // administrador geral: o que ainda pode deixar de ser obrigatório (documentos de qualquer etapa e assinaturas pendentes)
+  const docsAbertos = new Map<string, { texto: string; rotulo: string; detalhe: string }>();
+  for (const e of c.etapas) for (const x of e.itens) if (!x.ok && !docsAbertos.has(x.texto))
+    docsAbertos.set(x.texto, { texto: x.texto, rotulo: `${x.tipo}${x.exige_assinatura ? " (assinado)" : ""}`, detalhe: e.atual ? `${e.nome} (etapa atual)` : e.nome });
+  const assAbertas = c.assinaturas.flatMap((d) => [
+    ...d.campos.map((f) => ({ texto: f.texto, rotulo: `Assinatura de ${f.nome}`, detalhe: `${d.tipo} · ${d.nome}` })),
+    ...(d.invalida ? [{ texto: d.textoInvalida, rotulo: "Assinatura que não confere com o arquivo", detalhe: `${d.tipo} · ${d.nome}` }] : []),
+  ]);
   const tudoOk = !c.faltamDocumentos && !c.faltamAssinaturas;
   return (
     <div className={`mt-4 rounded-xl border p-4 ${tudoOk ? "border-emerald-200 bg-emerald-50/50" : "border-amber-200 bg-amber-50/40"}`}>
@@ -140,8 +150,9 @@ function ChecklistNota({ c, notaId, escolhe }: { c: ChecklistNF; notaId: number;
                 </p>
                 <ul className="mt-1 space-y-0.5">
                   {e.itens.map((x) => (
-                    <li key={x.tipo} className={x.ok ? "text-emerald-700" : e.atual || e.passada ? "text-red-700" : "text-slate-500"}>
-                      {x.ok ? "✔" : "✖"} {x.tipo}{x.exige_assinatura ? " (assinado)" : ""}
+                    <li key={x.tipo} className={x.dispensado ? "text-slate-500" : x.ok ? "text-emerald-700" : e.atual || e.passada ? "text-red-700" : "text-slate-500"}>
+                      {x.dispensado ? <>⊘ <span className="line-through">{x.tipo}{x.exige_assinatura ? " (assinado)" : ""}</span> <span className="text-[10px] uppercase">dispensado</span></>
+                        : <>{x.ok ? "✔" : "✖"} {x.tipo}{x.exige_assinatura ? " (assinado)" : ""}</>}
                     </li>
                   ))}
                 </ul>
@@ -165,6 +176,11 @@ function ChecklistNota({ c, notaId, escolhe }: { c: ChecklistNF; notaId: number;
           </ul>
         )}
       </div>
+
+      {(admin || c.dispensas.length > 0) && (
+        <DispensarObrigacoes notaId={notaId} documentos={[...docsAbertos.values()]} assinaturas={assAbertas} podeDispensar={admin && emAndamento} admin={admin}
+          dispensas={c.dispensas.map((d) => ({ ...d, em: dataHora(d.em) }))} />
+      )}
     </div>
   );
 }

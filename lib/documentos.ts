@@ -72,18 +72,39 @@ export async function documentosDaNota(notaId: number) {
 const DISPENSADOS_SOB_MEDIDA = [/^TAV$/i, /check-?list/i, /relat[oó]rio/i, /parecer/i, /laudo pericial/i];
 export const dispensadoSobMedida = (tipo: string) => DISPENSADOS_SOB_MEDIDA.some((r) => r.test(tipo.trim()));
 
+/**
+ * Textos das pendências (os mesmos do pacote final): são a chave das dispensas do administrador geral (tabela pacote_dispensas),
+ * feitas durante o trâmite (check-list da NF) ou no pacote final.
+ */
+export const textoAnexo = (tipo: string, exigeAssinatura: boolean) => `Falta anexar: ${tipo}${exigeAssinatura ? " (assinado)" : ""}.`;
+export const textoCampo = (tipo: string, arquivo: string, campos: string) => `${tipo} (${arquivo}): falta assinar ${campos}.`;
+export const textoInvalida = (tipo: string, arquivo: string) => `${tipo} (${arquivo}): há assinatura que não confere com o arquivo.`;
+
+/** Campos de assinatura cobertos por um texto de dispensa deste arquivo ("Tipo (arquivo): falta assinar A, B."). */
+function camposDaDispensa(texto: string, arquivo: string) {
+  const marca = `(${arquivo}): falta assinar `;
+  const i = texto.indexOf(marca);
+  return i < 0 ? [] : texto.slice(i + marca.length).replace(/\.$/, "").split(", ");
+}
+export const campoDispensado = (textos: string[], arquivo: string, campo: string) => textos.some((t) => camposDaDispensa(t, arquivo).includes(campo));
+export const invalidaDispensada = (textos: string[], arquivo: string) => textos.some((t) => t.includes(`(${arquivo}): há assinatura que não confere`));
+export const anexoDispensado = (textos: string[], tipo: string) => textos.includes(textoAnexo(tipo, false)) || textos.includes(textoAnexo(tipo, true));
+
 export async function pendencias(db: Tx | typeof sql, notaId: number, etapaId: number | null) {
-  if (!etapaId) return { exigidos: [] as TipoDocumento[], faltando: [] as TipoDocumento[] };
+  if (!etapaId) return { exigidos: [] as TipoDocumento[], faltando: [] as TipoDocumento[], dispensados: [] as TipoDocumento[] };
   const [nota] = await db`select sob_medida from notas where id = ${notaId}`;
   const exigidos = (await db<TipoDocumento[]>`select t.* from etapa_documentos ed join tipos_documento t on t.id = ed.tipo_id
                                               where ed.etapa_id = ${etapaId} and t.ativo order by t.ordem`)
     .filter((t) => !(nota?.sob_medida && dispensadoSobMedida(t.nome)));
-  if (!exigidos.length) return { exigidos, faltando: [] };
+  if (!exigidos.length) return { exigidos, faltando: [], dispensados: [] as TipoDocumento[] };
   const docs = await db<{ tipo_id: number; exige_assinatura: boolean; assinaturas: Assinatura[] }[]>`
     select d.tipo_id, t.exige_assinatura, d.assinaturas from documentos d join tipos_documento t on t.id = d.tipo_id
     where d.nota_id = ${notaId} and d.removido_em is null`;
   const ok = new Set(docs.filter(valido).map((d) => d.tipo_id));
-  return { exigidos, faltando: exigidos.filter((t) => !ok.has(t.id)) };
+  // documentos cuja obrigatoriedade o administrador geral dispensou nesta NF não impedem o avanço
+  const textos = (await db<{ texto: string }[]>`select texto from pacote_dispensas where nota_id = ${notaId}`).map((r) => r.texto);
+  const pendentes = exigidos.filter((t) => !ok.has(t.id));
+  return { exigidos, faltando: pendentes.filter((t) => !anexoDispensado(textos, t.nome)), dispensados: pendentes.filter((t) => anexoDispensado(textos, t.nome)) };
 }
 
 function extensao(nome: string) {
@@ -198,11 +219,14 @@ export async function usoArmazenamento() {
 
 // ------------------------------------------------------------------ check-list geral da NF
 
+/** texto: a chave da pendência para a dispensa do administrador geral (ver textoAnexo / textoCampo / textoInvalida). */
 export type ChecklistNF = {
-  etapas: { id: number; nome: string; atual: boolean; passada: boolean; itens: { tipo: string; exige_assinatura: boolean; ok: boolean }[] }[];
-  assinaturas: { id: number; tipo: string; nome: string; faltam: string[]; invalida: boolean }[];
+  etapas: { id: number; nome: string; atual: boolean; passada: boolean; itens: { tipo: string; exige_assinatura: boolean; ok: boolean; dispensado: boolean; texto: string }[] }[];
+  assinaturas: { id: number; tipo: string; nome: string; faltam: string[]; campos: { nome: string; texto: string }[]; invalida: boolean; textoInvalida: string }[];
   faltamDocumentos: number; faltamAssinaturas: number; sobMedida: boolean; modalidade: ModalidadeSobMedida | null;
+  dispensas: DispensaNF[];
 };
+export type DispensaNF = { id: number; texto: string; motivo: string; por: string; em: Date };
 
 /**
  * Campos de assinatura que deixaram de ser exigidos (TAV e Check-list emitidos antes de terem um só signatário):
@@ -223,7 +247,7 @@ export function nomeDoCampo(c: CampoAssinatura) {
  * Check-list geral da NF: os documentos obrigatórios de todas as etapas (o que já foi e o que falta) e,
  * nos documentos anexados, as assinaturas que ainda faltam (campos de assinatura vazios).
  */
-/** Pendências do pacote final dispensadas pelo administrador geral (lib/pacote.ts), por NF. */
+/** Pendências dispensadas pelo administrador geral (no trâmite ou no pacote final), por NF. */
 async function dispensasDoPacote(ids: number[]) {
   const mapa = new Map<number, string[]>();
   if (!ids.length) return mapa;
@@ -231,17 +255,12 @@ async function dispensasDoPacote(ids: number[]) {
     mapa.set(r.nota_id, [...(mapa.get(r.nota_id) ?? []), r.texto]);
   return mapa;
 }
-/** A dispensa cobre este campo de assinatura vazio do documento? (texto do pacote: "Tipo (arquivo): falta assinar A, B.") */
-const campoDispensado = (textos: string[], arquivo: string, c: CampoAssinatura) =>
-  textos.some((t) => t.includes(`(${arquivo}): falta assinar`) && t.includes(c.rotulo || c.nome));
-const invalidaDispensada = (textos: string[], arquivo: string) => textos.some((t) => t.includes(`(${arquivo}): há assinatura que não confere`));
-const anexoDispensado = (textos: string[], tipo: string) => textos.some((t) => t.startsWith(`Falta anexar: ${tipo}`));
 
 export async function checklistDaNota(nota: { id: number; status: string; etapa_id: number | null }): Promise<ChecklistNF> {
   const { etapasAtivas } = await import("./fluxo");
   const [etapas, { tipos, regras }, [sm]] = await Promise.all([etapasAtivas(), regrasDocumentos(), sql`select sob_medida, sm_modalidade, categoria from notas where id = ${nota.id}`]);
   // Mapa de devolução: nenhum documento é obrigatório
-  if (sm?.categoria === "mapa") return { etapas: [], assinaturas: [], faltamDocumentos: 0, faltamAssinaturas: 0, sobMedida: false, modalidade: null };
+  if (sm?.categoria === "mapa") return { etapas: [], assinaturas: [], faltamDocumentos: 0, faltamAssinaturas: 0, sobMedida: false, modalidade: null, dispensas: [] };
   const modalidade = sm?.sob_medida ? ((sm.sm_modalidade as ModalidadeSobMedida | null) ?? null) : null;
   const dispensa = (tipo: string) => !!sm?.sob_medida && dispensadoSobMedida(tipo);
   const docs = await sql<{ id: number; tipo_id: number; tipo: string; nome_arquivo: string; mime: string; exige_assinatura: boolean; assinaturas: Assinatura[]; campos: CampoAssinatura[] | null; arquivo_excluido_em: Date | null }[]>`
@@ -257,24 +276,33 @@ export async function checklistDaNota(nota: { id: number; status: string; etapa_
     await sql`update documentos set campos = ${sql.json(d.campos as never)} where id = ${d.id}`;
   }
   const entregues = new Set(docs.filter((d) => valido(d)).map((d) => d.tipo_id));
-  const dispensas = (await dispensasDoPacote([nota.id])).get(nota.id) ?? [];
-  for (const t of tipos) if (anexoDispensado(dispensas, t.nome)) entregues.add(t.id);
+  const registros = await sql<DispensaNF[]>`select id, texto, motivo, por, em from pacote_dispensas where nota_id = ${nota.id} order by em`;
+  const dispensas = registros.map((r) => r.texto);
   const iAtual = etapas.findIndex((e) => e.id === nota.etapa_id);
   const encerrada = nota.status !== "em_tramite" && nota.status !== "reprovada";
   const lista = etapas.map((e, i) => ({
     id: e.id, nome: e.nome, atual: i === iAtual && !encerrada, passada: encerrada || (iAtual >= 0 && i < iAtual),
     itens: regras.filter((r) => r.etapa_id === e.id).map((r) => tipos.find((t) => t.id === r.tipo_id)).filter((t): t is TipoDocumento => !!t && t.ativo && !dispensa(t.nome))
-      .sort((a, b) => a.ordem - b.ordem).map((t) => ({ tipo: t.nome, exige_assinatura: t.exige_assinatura, ok: entregues.has(t.id) })),
+      .sort((a, b) => a.ordem - b.ordem).map((t) => {
+        const dispensado = !entregues.has(t.id) && anexoDispensado(dispensas, t.nome);
+        return { tipo: t.nome, exige_assinatura: t.exige_assinatura, ok: entregues.has(t.id) || dispensado, dispensado, texto: textoAnexo(t.nome, t.exige_assinatura) };
+      }),
   })).filter((e) => e.itens.length);
-  const assinaturas = docs.filter((d) => !dispensa(d.tipo)).map((d) => ({
-    id: d.id, tipo: d.tipo, nome: d.nome_arquivo,
-    faltam: (d.campos ?? []).filter((c) => !c.assinado && campoExigido(c) && !(d.tipo === TIPO_NF && campoDispensadoNaModalidade(c, modalidade))
-      && !campoDispensado(dispensas, d.nome_arquivo, c)).map(nomeDoCampo),
-    invalida: d.assinaturas.some((a) => !a.integra) && !invalidaDispensada(dispensas, d.nome_arquivo),
-  })).filter((d) => d.faltam.length || d.invalida);
+  // relatório feito e assinado fora do sistema: a Técnica também assina quando a NF chega nela (como na fila)
+  const tec = nota.status === "em_tramite" ? await assinantesDaTecnica(etapas) : null;
+  const assinaturas = docs.filter((d) => !dispensa(d.tipo)).map((d) => {
+    const campos = (d.campos ?? []).filter((c) => !c.assinado && campoExigido(c) && !(d.tipo === TIPO_NF && campoDispensadoNaModalidade(c, modalidade))
+      && !campoDispensado(dispensas, d.nome_arquivo, c.rotulo || c.nome)).map((c) => ({ nome: nomeDoCampo(c), texto: textoCampo(d.tipo, d.nome_arquivo, c.rotulo || c.nome) }));
+    if (tec && tec.i >= 0 && iAtual >= tec.i && faltaTecnica(d, tec.nomes) && !campoDispensado(dispensas, d.nome_arquivo, tec.etapa))
+      campos.push({ nome: tec.etapa, texto: textoCampo(d.tipo, d.nome_arquivo, tec.etapa) });
+    return {
+      id: d.id, tipo: d.tipo, nome: d.nome_arquivo, faltam: campos.map((c) => c.nome), campos,
+      invalida: d.assinaturas.some((a) => !a.integra) && !invalidaDispensada(dispensas, d.nome_arquivo), textoInvalida: textoInvalida(d.tipo, d.nome_arquivo),
+    };
+  }).filter((d) => d.faltam.length || d.invalida);
   // um documento obrigatório conta uma vez, mesmo exigido em mais de uma etapa
   const faltamTipos = new Set(lista.flatMap((e) => e.itens.filter((x) => !x.ok).map((x) => x.tipo)));
-  return { etapas: lista, assinaturas, faltamDocumentos: faltamTipos.size, faltamAssinaturas: assinaturas.reduce((t, d) => t + d.faltam.length, 0), sobMedida: !!sm?.sob_medida, modalidade };
+  return { etapas: lista, assinaturas, faltamDocumentos: faltamTipos.size, faltamAssinaturas: assinaturas.reduce((t, d) => t + d.faltam.length, 0), sobMedida: !!sm?.sob_medida, modalidade, dispensas: registros };
 }
 
 // ------------------------------------------------------------------ envio em partes (arquivos grandes)
@@ -337,6 +365,21 @@ const NOME_CURTO: Record<string, string> = {
 };
 const curto = (tipo: string) => NOME_CURTO[tipo] ?? tipo;
 
+/** Quem assina pela Técnica (nome do certificado), para os relatórios assinados fora do sistema. */
+async function assinantesDaTecnica(etapas: EtapaBasica[]) {
+  const i = etapas.findIndex((e) => /t[eé]cnica/i.test(`${e.nome} ${e.setor}`));
+  const nomes = i < 0 ? new Set<string>() : new Set((await sql`
+    select distinct u.cert_nome from usuarios u join usuario_etapas ue on ue.usuario_id = u.id
+    where ue.etapa_id = ${etapas[i].id} and u.cert_nome is not null`).map((r) => String(r.cert_nome).toUpperCase()));
+  return { i, nomes, etapa: i < 0 ? "" : etapas[i].nome };
+}
+/** Relatório (feito e assinado fora do sistema) ainda sem a assinatura da Técnica? */
+function faltaTecnica(d: { tipo: string; assinaturas: Assinatura[] }, tecnicos: Set<string>) {
+  if (!/relat[oó]rio/i.test(d.tipo)) return false;
+  const validas = d.assinaturas.filter((a) => a.integra);
+  return !(tecnicos.size ? validas.some((a) => tecnicos.has(a.nome.toUpperCase())) : validas.length >= 2);
+}
+
 export type PendenciaFila = { documentos: string[]; assinaturas: string[] };
 
 /**
@@ -366,11 +409,7 @@ export async function pendenciasAteAgora(notas: { id: number; status: string; et
     } catch { d.campos = []; }
     await sql`update documentos set campos = ${sql.json(d.campos as never)} where id = ${d.id}`;
   }
-  // quem assina pela Técnica (nome do certificado), para os relatórios assinados fora do sistema
-  const iTec = etapas.findIndex((e) => /t[eé]cnica/i.test(`${e.nome} ${e.setor}`));
-  const tecnicos = iTec < 0 ? new Set<string>() : new Set((await sql`
-    select distinct u.cert_nome from usuarios u join usuario_etapas ue on ue.usuario_id = u.id
-    where ue.etapa_id = ${etapas[iTec].id} and u.cert_nome is not null`).map((r) => String(r.cert_nome).toUpperCase()));
+  const tec = await assinantesDaTecnica(etapas);
 
   for (const n of ativas) {
     const iAtual = etapas.findIndex((e) => e.id === n.etapa_id);
@@ -380,7 +419,7 @@ export async function pendenciasAteAgora(notas: { id: number; status: string; et
     const meus = docs.filter((d) => d.nota_id === n.id && !dispensa(d.tipo));
     const entregues = new Set(meus.filter((d) => valido(d)).map((d) => d.tipo_id));
     const dispensas = dispensasPacote.get(n.id) ?? [];
-    for (const t of tipos) if (anexoDispensado(dispensas, t.nome)) entregues.add(t.id);
+    for (const t of tipos) if (anexoDispensado(dispensas, t.nome)) entregues.add(t.id); // obrigatoriedade dispensada pelo administrador
     const faltaDocs = [...new Set(regras.filter((r) => devidas.has(r.etapa_id) && !entregues.has(r.tipo_id))
       .map((r) => tipos.find((t) => t.id === r.tipo_id)).filter((t): t is TipoDocumento => !!t && t.ativo && !dispensa(t.nome))
       .sort((a, b) => a.ordem - b.ordem).map((t) => curto(t.nome)))];
@@ -390,16 +429,13 @@ export async function pendenciasAteAgora(notas: { id: number; status: string; et
       // NF sob medida: o certificado segue a ordem própria (quadro de assinaturas no topo da fila)
       const campos = n.sob_medida && d.tipo === TIPO_NF ? [] : d.campos ?? [];
       for (const c of campos) {
-        if (c.assinado || !campoExigido(c) || campoDispensado(dispensas, d.nome_arquivo, c)) continue;
+        if (c.assinado || !campoExigido(c) || campoDispensado(dispensas, d.nome_arquivo, c.rotulo || c.nome)) continue;
         const i = etapaDoCampo(c, etapas);
         if (i >= 0 && i <= iAtual) faltaAss.push(`${nomeDoCampo(c)} (${curto(d.tipo)})`);
       }
       // relatório (feito e assinado fora do sistema): a Técnica também precisa assinar quando a NF chega nela
-      if (/relat[oó]rio/i.test(d.tipo) && iTec >= 0 && iAtual >= iTec) {
-        const validas = d.assinaturas.filter((a) => a.integra);
-        const temTecnica = tecnicos.size ? validas.some((a) => tecnicos.has(a.nome.toUpperCase())) : validas.length >= 2;
-        if (!temTecnica) faltaAss.push(`${etapas[iTec].nome} (${curto(d.tipo)})`);
-      }
+      if (tec.i >= 0 && iAtual >= tec.i && faltaTecnica(d, tec.nomes) && !campoDispensado(dispensas, d.nome_arquivo, tec.etapa))
+        faltaAss.push(`${tec.etapa} (${curto(d.tipo)})`);
     }
     if (faltaDocs.length || faltaAss.length) saida.set(n.id, { documentos: faltaDocs, assinaturas: [...new Set(faltaAss)] });
   }

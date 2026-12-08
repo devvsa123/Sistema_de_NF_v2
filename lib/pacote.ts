@@ -2,7 +2,10 @@ import "server-only";
 import { sql, type Tx } from "./db";
 import type { Usuario } from "./auth";
 import { registrarEvento } from "./fluxo";
-import { arquivoDoDocumento, campoDispensadoNaModalidade, campoExigido, dispensadoSobMedida, pendencias, TIPO_NF, type ModalidadeSobMedida } from "./documentos";
+import {
+  anexoDispensado, arquivoDoDocumento, campoDispensado, campoDispensadoNaModalidade, campoExigido, checklistDaNota, dispensadoSobMedida, pendencias,
+  textoCampo, textoInvalida, TIPO_NF, type ModalidadeSobMedida,
+} from "./documentos";
 import { camposDeAssinatura } from "./pdf-assinar";
 import { pdfHistorico, type HistoricoNF } from "./pdf-recebimento";
 import { apagar } from "./arquivos";
@@ -35,8 +38,12 @@ export async function verificarPacote(notaId: number): Promise<VerificacaoPacote
     from documentos d join tipos_documento t on t.id = d.tipo_id
     where d.nota_id = ${notaId} and d.removido_em is null order by t.ordem, d.criado_em`;
   const pend: string[] = [];
-  const { faltando } = await pendencias(sql, notaId, n.etapa_id as number | null);
-  for (const t of faltando) pend.push(`Falta anexar: ${t.nome}${t.exige_assinatura ? " (assinado)" : ""}.`);
+  // dispensas do administrador geral (feitas no trâmite ou aqui); "usadas": as que cobrem parte de uma pendência (um campo de assinatura)
+  const dispensas = await sql<DispensaPacote[]>`select id, texto, motivo, por, em from pacote_dispensas where nota_id = ${notaId} order by em`;
+  const textos = dispensas.map((d) => d.texto);
+  const usadas = new Set<string>();
+  const { faltando, dispensados } = await pendencias(sql, notaId, n.etapa_id as number | null);
+  for (const t of [...faltando, ...dispensados]) pend.push(`Falta anexar: ${t.nome}${t.exige_assinatura ? " (assinado)" : ""}.`);
   if (!docs.length) pend.push("A NF não tem documentos anexados.");
   const arquivos: ArquivoPacote[] = [];
   const [sm] = await sql`select sob_medida, sm_modalidade from notas where id = ${notaId}`;
@@ -49,13 +56,22 @@ export async function verificarPacote(notaId: number): Promise<VerificacaoPacote
       arquivos.push({ id: d.id, tipo: d.tipo, nome: d.nome_arquivo, sha256: d.sha256, tamanho: d.tamanho, mime: d.mime, assinaturas: [...new Set(validas.map((a) => a.nome))] });
       continue;
     }
-    if (d.assinaturas.some((a) => !a.integra)) pend.push(`${d.tipo} (${d.nome_arquivo}): há assinatura que não confere com o arquivo.`);
-    if (d.exige_assinatura && !validas.length) pend.push(`${d.tipo} (${d.nome_arquivo}): precisa estar assinado digitalmente.`);
+    if (d.assinaturas.some((a) => !a.integra)) pend.push(textoInvalida(d.tipo, d.nome_arquivo));
+    // com a obrigatoriedade do documento dispensada, também não se cobra a assinatura dele
+    if (d.exige_assinatura && !validas.length && !anexoDispensado(textos, d.tipo)) pend.push(`${d.tipo} (${d.nome_arquivo}): precisa estar assinado digitalmente.`);
     if (d.mime === "application/pdf") {
       try {
         const a = await arquivoDoDocumento(d.id);
         const vazios = a ? (await camposDeAssinatura(a.bytes)).filter((c) => !c.assinado && campoExigido(c) && !(d.tipo === TIPO_NF && campoDispensadoNaModalidade(c, modalidade))) : [];
-        if (vazios.length) pend.push(`${d.tipo} (${d.nome_arquivo}): falta assinar ${vazios.map((c) => c.rotulo || c.nome).join(", ")}.`);
+        const nomes = vazios.map((c) => c.rotulo || c.nome);
+        const todos = textoCampo(d.tipo, d.nome_arquivo, nomes.join(", "));
+        if (nomes.length && textos.includes(todos)) pend.push(todos); // dispensa feita aqui, para todos os campos de uma vez
+        else {
+          // campos dispensados um a um (no trâmite): saem da pendência
+          for (const t of textos) if (nomes.some((nome) => campoDispensado([t], d.nome_arquivo, nome))) usadas.add(t);
+          const restantes = nomes.filter((nome) => !campoDispensado(textos, d.nome_arquivo, nome));
+          if (restantes.length) pend.push(textoCampo(d.tipo, d.nome_arquivo, restantes.join(", ")));
+        }
       } catch (e) {
         if (e instanceof Error && /excluído|não encontrado/i.test(e.message)) pend.push(`${d.tipo} (${d.nome_arquivo}): ${e.message}`);
         /* PDF sem formulário legível: sem campos de assinatura a conferir */
@@ -65,9 +81,8 @@ export async function verificarPacote(notaId: number): Promise<VerificacaoPacote
   }
   const conferido = n.pacote_conferido_em && pacoteConfere(n.pacote_docs as { id: number; sha256: string }[] | null, arquivos)
     ? { em: n.pacote_conferido_em as Date, por: n.pacote_conferido_por as string } : null;
-  // dispensas do administrador geral: valem para o texto exato da pendência atual
-  const dispensas = await sql<DispensaPacote[]>`select id, texto, motivo, por, em from pacote_dispensas where nota_id = ${notaId} order by em`;
-  const dispensadas = dispensas.filter((d) => pend.includes(d.texto) && pendenciaDispensavel(d.texto));
+  // dispensas do administrador geral: valem para o texto exato da pendência atual (ou para os campos que cobrem)
+  const dispensadas = dispensas.filter((d) => (pend.includes(d.texto) || usadas.has(d.texto)) && pendenciaDispensavel(d.texto));
   const abertas = pend.filter((p) => !dispensadas.some((d) => d.texto === p));
   return { arquivos, pendencias: abertas, conferido, obrigatorio: await exigePacoteFinal(), dispensadas };
 }
@@ -118,12 +133,41 @@ export async function dispensarPendencias(u: Usuario, notaId: number, textos: st
   });
 }
 
+/**
+ * Administrador geral, durante o trâmite (check-list da NF): retira a obrigatoriedade de documentos (de qualquer etapa) e de
+ * assinaturas pendentes nesta NF. A NF passa a poder avançar sem eles, e a dispensa vale também para a fila e o pacote final.
+ */
+export async function dispensarObrigacoes(u: Usuario, notaId: number, textos: string[], motivo: string) {
+  if (u.papel !== "admin") throw new Error("Só o administrador geral retira a obrigatoriedade de documentos.");
+  const m = motivo.trim().slice(0, 500);
+  if (m.length < 5) throw new Error("Explique o motivo (vai para o histórico da NF).");
+  const [n] = await sql`select id, status, etapa_id from notas where id = ${notaId}`;
+  if (!n) throw new Error("NF não encontrada.");
+  const c = await checklistDaNota(n as { id: number; status: string; etapa_id: number | null });
+  const abertas = new Map<string, string>();
+  for (const e of c.etapas) for (const x of e.itens) if (!x.ok) abertas.set(x.texto, `${x.tipo}${x.exige_assinatura ? " (assinado)" : ""} — ${e.nome}`);
+  for (const d of c.assinaturas) {
+    for (const f of d.campos) abertas.set(f.texto, `assinatura de ${f.nome} em ${d.tipo} (${d.nome})`);
+    if (d.invalida) abertas.set(d.textoInvalida, `assinatura que não confere em ${d.tipo} (${d.nome})`);
+  }
+  const escolhidas = [...new Set(textos)].filter((t) => abertas.has(t));
+  if (!escolhidas.length) throw new Error("Marque o que deixa de ser obrigatório (a lista pode ter mudado: confira de novo).");
+  await sql.begin(async (tx) => {
+    for (const t of escolhidas)
+      await tx`insert into pacote_dispensas (nota_id, texto, motivo, por) values (${notaId}, ${t}, ${m}, ${u.nome})
+               on conflict (nota_id, texto) do update set motivo = excluded.motivo, por = excluded.por, em = now()`;
+    await registrarEvento(tx, { nota_id: notaId, tipo: "ajuste", usuario: u,
+      texto: `Obrigatoriedade dispensada pelo administrador geral: ${escolhidas.map((t) => abertas.get(t)).join("; ")}. Motivo: ${m}` });
+  });
+  return escolhidas.length;
+}
+
 /** Administrador geral: desfaz uma dispensa (a pendência volta a impedir o pacote). */
 export async function desfazerDispensa(u: Usuario, notaId: number, dispensaId: number) {
   if (u.papel !== "admin") throw new Error("Só o administrador geral desfaz a dispensa.");
   const [d] = await sql`delete from pacote_dispensas where id = ${dispensaId} and nota_id = ${notaId} returning texto`;
   if (!d) throw new Error("Dispensa não encontrada.");
-  await registrarEvento(sql, { nota_id: notaId, tipo: "ajuste", usuario: u, texto: `Dispensa desfeita: a pendência volta a impedir o pacote final: ${d.texto}` });
+  await registrarEvento(sql, { nota_id: notaId, tipo: "ajuste", usuario: u, texto: `Dispensa desfeita pelo administrador geral: volta a ser obrigatório: ${d.texto}` });
 }
 
 /** A finalização exige o pacote final? (Administração → Documentos da NF; desligada enquanto houver NF do trâmite antigo) */

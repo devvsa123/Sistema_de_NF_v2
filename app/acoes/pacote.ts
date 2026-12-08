@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { exigirUsuario } from "@/lib/auth";
 import { etapasAtivas, etapasDoUsuario, vizinhos } from "@/lib/fluxo";
 import { obterNota } from "@/lib/notas";
-import { confirmarPacote, desfazerDispensa, dispensarPendencias, verificarPacote } from "@/lib/pacote";
+import { confirmarPacote, desfazerDispensa, dispensarObrigacoes, dispensarPendencias, verificarPacote } from "@/lib/pacote";
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : "Erro inesperado.");
 
@@ -59,6 +59,32 @@ export async function acaoDesfazerDispensa(notaId: number, dispensaId: number) {
     await desfazerDispensa(u, Number(notaId), Number(dispensaId));
     revalidatePath(`/notas/${notaId}`);
     return await verificarPacote(Number(notaId));
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+// ---------- durante o trâmite (check-list da NF): administrador geral retira a obrigatoriedade de documentos e assinaturas
+
+export async function acaoDispensarObrigacoes(notaId: number, textos: string[], motivo: string): Promise<{ ok?: string; erro?: string }> {
+  try {
+    const u = await exigirUsuario(); // a regra (só o administrador geral) está em lib/pacote
+    const n = await dispensarObrigacoes(u, Number(notaId), (Array.isArray(textos) ? textos : []).slice(0, 50).map(String), String(motivo ?? ""));
+    revalidatePath(`/notas/${notaId}`);
+    revalidatePath("/");
+    return { ok: n > 1 ? `${n} itens deixaram de ser obrigatórios nesta NF.` : "O item deixou de ser obrigatório nesta NF." };
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+export async function acaoDesfazerObrigacao(notaId: number, dispensaId: number): Promise<{ ok?: string; erro?: string }> {
+  try {
+    const u = await exigirUsuario(); // a regra (só o administrador geral) está em lib/pacote
+    await desfazerDispensa(u, Number(notaId), Number(dispensaId));
+    revalidatePath(`/notas/${notaId}`);
+    revalidatePath("/");
+    return { ok: "Dispensa desfeita: o item volta a ser obrigatório." };
   } catch (e) {
     return { erro: msg(e) };
   }
