@@ -1,4 +1,4 @@
-import { checklistDaNota, documentosDaNota, tiposDocumento, valido, type ChecklistNF, type Documento } from "@/lib/documentos";
+import { checklistDaNota, documentosDaNota, tiposDocumento, TIPO_NF, valido, type ChecklistNF, type Documento } from "@/lib/documentos";
 import type { Assinatura } from "@/lib/assinatura";
 import { armazenamentoExterno } from "@/lib/arquivos";
 import { dataHora } from "@/lib/format";
@@ -8,6 +8,7 @@ import { BotaoDocumentos } from "./DocumentosProcesso";
 import { acaoRemoverDocumento } from "@/app/acoes/documentos";
 import { ModalidadeSobMedida } from "./ModalidadeSobMedida";
 import { DispensarObrigacoes } from "./DispensarObrigacoes";
+import { AcertarCertificado } from "./AcertarCertificado";
 
 const tamanho = (b: number) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
@@ -25,9 +26,9 @@ function SeloAssinatura({ a }: { a: Assinatura }) {
 }
 
 /** Quadro "Documentos da NF" na página da nota. */
-export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, escolheModalidade, liberacao }: {
+export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, escolheModalidade, liberacao, acertaCertificado }: {
   nota: { id: number; numero: string; status: string; etapa_id: number | null; etapa_nome: string | null }; podeAnexar: boolean; ehAdmin: boolean; usuarioId: number;
-  escolheModalidade?: boolean; liberacao?: { tipos: number[]; pedidos: string[] };
+  escolheModalidade?: boolean; liberacao?: { tipos: number[]; pedidos: string[] }; acertaCertificado?: boolean;
 }) {
   const liberados = new Set(liberacao?.tipos ?? []);
   const [docs, tipos, check] = await Promise.all([documentosDaNota(nota.id), tiposDocumento(), checklistDaNota(nota)]);
@@ -53,6 +54,8 @@ export async function DocumentosNota({ nota, podeAnexar, ehAdmin, usuarioId, esc
       )}
       <ChecklistNota c={check} notaId={nota.id} escolhe={!!escolheModalidade && nota.status === "em_tramite"}
         admin={ehAdmin} emAndamento={nota.status === "em_tramite" || nota.status === "reprovada"} />
+      {acertaCertificado && (nota.status === "em_tramite" || nota.status === "reprovada") && docs.some((d) => d.tipo === TIPO_NF && d.mime === "application/pdf" && !d.arquivo_excluido_em)
+        && <AcertarCertificado notaId={nota.id} />}
 
       {!docs.length ? <p className="mt-3 text-sm text-slate-500">Nenhum documento anexado.</p> : (
         <div className="mt-3 space-y-4">

@@ -19,6 +19,7 @@ import { previsaoDaNota } from "@/lib/previsao";
 import { sql } from "@/lib/db";
 import { AmostragemPericia } from "@/components/AmostragemPericia";
 import { exigePacoteFinal } from "@/lib/pacote";
+import { podeAcertarCertificado } from "@/lib/certificado";
 import { AssinarToken } from "@/components/AssinarToken";
 import type { BotaoFila } from "@/components/FilaTabela";
 import { acaoEditarNota } from "@/app/acoes/notas";
@@ -270,7 +271,8 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
       {interno && !mapa && <EntregaFalta nota={nota} u={u} />}
       {interno && !mapa && <PrioridadesNota nota={nota} admin={u.papel === "admin"} />}
       {pacoteFinal && <PacoteFinal notaId={nota.id} numero={nota.numero} empresa={nota.emit_nome} obrigatorio={await exigePacoteFinal()} admin={u.papel === "admin"} />}
-      {interno && <DocumentosNota nota={nota} podeAnexar={u.papel === "admin" || (u.papel === "interno" && nota.status !== "finalizada")} ehAdmin={u.papel === "admin"} usuarioId={u.id} escolheModalidade={podeEscolherModalidade(u, etapas)} liberacao={liberacao} />}
+      {interno && <DocumentosNota nota={nota} podeAnexar={u.papel === "admin" || (u.papel === "interno" && nota.status !== "finalizada")} ehAdmin={u.papel === "admin"} usuarioId={u.id} escolheModalidade={podeEscolherModalidade(u, etapas)} liberacao={liberacao}
+        acertaCertificado={!mapa && await podeAcertarCertificado(u)} />}
 
       {(recebedor || docsReceb.length > 0) && (
         <div className="cartao flex flex-wrap items-start justify-between gap-4 p-5">
@@ -452,7 +454,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
                       <option value="material">Material — Certificado de Recebimento de Bens</option>
                       <option value="servico">Serviço — Certificado de Prestação de Serviços (assina só a Estocagem)</option>
                     </select>
-                    <span className="mt-1 block text-xs text-slate-500">{nota.tipo_nf_motivo ? `${descreverMotivo(nota.tipo_nf_motivo)}. ` : ""}Vale para o PDF da NF anexado depois da troca.</span></label>
+                    <span className="mt-1 block text-xs text-slate-500">{nota.tipo_nf_motivo ? `${descreverMotivo(nota.tipo_nf_motivo)}. ` : ""}Vale para o PDF da NF anexado depois da troca. Para trocar o certificado do PDF já anexado, use “Acertar o certificado da NF” no quadro Documentos da NF.</span></label>
                 </FormAcao>
               </details>
             )}
