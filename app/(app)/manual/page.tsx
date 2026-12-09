@@ -322,7 +322,7 @@ export default async function Manual() {
         <Lista>
           <li><B>Cadastrar</B>: menu <Ir href="/mapas/novo">Cadastrar mapa</Ir> (número do mapa, CAM que devolveu, data e observação; o PDF do mapa é opcional). É diferente do Cadastrar NF.</li>
           <li><B>Tramitar</B>: em <B>Minha fila</B>, use o botão discreto <B>NF | Mapas de devolução</B> no alto da página para trocar de trâmite. O número ao lado de “Mapas de devolução” mostra quantos mapas esperam nas suas etapas.</li>
-          <li><B>Consultar</B>: <Ir href="/mapas">Mapas de devolução</Ir> lista os mapas em trâmite e concluídos. Os mapas não aparecem na pesquisa de NF, no Gerencial nem no Relatório mensal, para não afetar as metas das NF.</li>
+          <li><B>Consultar</B>: <Ir href="/mapas">Mapas de devolução</Ir> lista os mapas em trâmite e concluídos. Os mapas não aparecem na pesquisa de NF nem no Gerencial e não entram nos indicadores das NF; no Relatório mensal têm uma seção própria (Acompanhamento de Mapas de devolução).</li>
           <li><B>Administrador geral</B>: na fila de NF, selecione os registros que são mapas e use <B>É Mapa de devolução</B> (eles mantêm a etapa e o histórico). Na fila de mapas, <B>É NF</B> faz o caminho de volta.</li>
         </Lista>
       </>,
@@ -436,6 +436,16 @@ export default async function Manual() {
     {
       id: "relatorio", titulo: "Relatório mensal", para: INTERNOS, conteudo: <>
         <p>Em <Ir href="/relatorios">Relatório mensal</Ir>, escolha o mês para ver NF recebidas, finalizadas e reprovadas (com percentuais), tempo médio de tramitação, tempo por etapa, comparação com os últimos 12 meses, resumo por empresa e as reprovações do mês. Use <B>Imprimir / PDF</B> para gerar o documento.</p>
+        <p className="mt-2">Os <B>Indicadores de desempenho da Divisão Técnica</B>, com a classificação pela meta (Ótimo, Bom ou Insatisfatório):</p>
+        <ul className="mt-1 list-disc space-y-1 pl-5">
+          <li><B>Tempo de Perícia de Material</B>: tempo médio na etapa Perícia das NF com a perícia concluída no mês (Ótimo até 3 dias, Bom até 5, Insatisfatório acima de 5), com o percentual de perícias visuais aprovadas e reprovadas (pelo parecer emitido na ferramenta; “Aceitável” conta como aprovada) e o total de perícias.</li>
+          <li><B>Tempo de Arrecadação</B>: tempo médio do recebimento (Pré-Recebimento) até a finalização, das NF finalizadas no mês (Ótimo até 30 dias, Bom até 40, Insatisfatório acima de 40).</li>
+          <li><B>Indicadores apurados no ano</B>: os dois indicadores de janeiro até o mês escolhido, com a média.</li>
+          <li><B>Tempo das NF em Perícia</B> e <B>em Contagem</B>: as NF que estão hoje nessas etapas, com os dias na etapa e o total (Ótimo até 10 dias na etapa, Bom até 15, Insatisfatório acima de 15).</li>
+          <li><B>Tempo das NF nos setores</B>: gráfico e tabela do tempo médio em cada etapa e do tempo total, mês a mês, nos últimos 12 meses.</li>
+          <li><B>Acompanhamento de NF reprovadas</B>: empresa, NF, itens, quantidade, data e motivo da reprovação e a situação (aguardando retirada, retirada pelo fornecedor ou de volta ao trâmite), com as reprovadas do mês e as anteriores ainda não retiradas.</li>
+          <li><B>Acompanhamento de Mapas de devolução</B>: por ano do mapa e por CAM (quantidade, finalizados até o mês anterior e até o mês escolhido, com o percentual) e a situação de hoje.</li>
+        </ul>
         <p className="mt-2">O quadro <B>NF que subsidiam PANT</B> (Proposta de Alteração de Norma Técnica) lista as NF <B>reprovadas pela Perícia</B> (visual ou laboratorial) e <B>aprovadas pela Técnica</B> (Aprovado ou Aprovado por Decisão Gerencial) <B>e pelo Diretor</B> (Arrecadar ou Arrecadar Parcialmente), no mês da resolução do Diretor. Para cada NF aparecem o resultado e as observações da Perícia e os comentários da Técnica e do Diretor no parecer, que orientam a PANT, para registro nas reuniões mensais. A <B>Técnica</B> e o <B>administrador geral</B> podem <B>incluir</B> uma NF na lista do mês (pelo número, dizendo o que a PANT deve tratar) e <B>retirar da lista</B> uma NF que não gera PANT (com o motivo); os dois ajustes podem ser desfeitos e ficam no histórico da NF.</p>
       </>,
     },

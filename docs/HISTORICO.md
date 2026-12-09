@@ -301,6 +301,14 @@ Um caso que vale conhecer antes de replicar:
   - Motivo: itens com saldo zerado não vêm na planilha do WMS.
   - Regra: o cadastro manual sobrevive às novas importações da planilha, mas se ela passar a trazer o PI com CXP, vale a
     da planilha.
+- **Dispensa de documentos e assinaturas durante o trâmite** pelo administrador geral (mesma tabela da 056), com motivo.
+- **Acerto do modelo de certificado** (Recebimento de Bens × Prestação de Serviços) pelo Controle, para NF digitalizadas.
+- **NF que subsidiam PANT** no Relatório mensal (058): reprovadas pela Perícia e aprovadas pela Técnica e pelo Diretor.
+- **Indicadores de desempenho da Divisão Técnica** no Relatório mensal, os mesmos da apresentação mensal, calculados só
+  com o que a ferramenta registra (sem migração):
+  - Tempo de Perícia de Material e Tempo de Arrecadação, com metas e a série do ano;
+  - NF em Perícia e em Contagem hoje; tempo das NF nos setores mês a mês;
+  - acompanhamento das NF reprovadas e dos Mapas de devolução (por ano, por CAM e situação).
 
 ---
 
@@ -328,6 +336,7 @@ a cada build.
 | 046–051 | Agendamento, mensagens, notificações, limpeza, XML, "Aguardando entrega" |
 | 052–054 | Entrega da falta, ciência, grade por fornecedor e declarações |
 | 055–057 | Caixas por NF, dispensas do pacote, itens do estoque cadastrados à mão |
+| 058 | Ajustes manuais da lista de NF que subsidiam PANT |
 
 A primeira linha de cada arquivo `.sql` explica o motivo da mudança.
 

@@ -226,24 +226,37 @@ export function AreasEmpilhadas({
   );
 }
 
-/** Várias linhas na mesma escala (ex.: chegadas × saídas por semana). */
+/** Várias linhas na mesma escala (ex.: chegadas × saídas por semana). Valor nulo = sem dado no período (a linha é interrompida). */
 export function Linhas({
-  rotulos, series, unidade = "NF",
+  rotulos, series, unidade = "NF", casas = 0, rotuloFinal = true, rotulo = "Séries semanais",
 }: {
   rotulos: string[];
-  series: { nome: string; cor: string; valores: number[]; tracejada?: boolean }[];
+  series: { nome: string; cor: string; valores: (number | null)[]; tracejada?: boolean; grossa?: boolean }[];
   unidade?: string;
+  casas?: number;
+  rotuloFinal?: boolean;
+  rotulo?: string;
 }) {
   const W = 760, H = 240, m = { t: 16, r: 40, b: 28, l: 36 };
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const { topo, passos } = marcas(Math.max(1, ...series.flatMap((s) => s.valores)));
+  const { topo, passos } = marcas(Math.max(1, ...series.flatMap((s) => s.valores.filter((v): v is number => v !== null))));
   const x = (i: number) => m.l + (rotulos.length === 1 ? iw / 2 : (i / (rotulos.length - 1)) * iw);
   const y = (v: number) => m.t + ih - (v / topo) * ih;
   const cada = Math.max(1, Math.ceil(rotulos.length / 10));
   const largura = iw / Math.max(1, rotulos.length - 1);
   const ult = rotulos.length - 1;
+  const caminho = (vs: (number | null)[]) => {
+    let d = "", solto = true;
+    vs.forEach((v, i) => {
+      if (v === null) { solto = true; return; }
+      d += `${solto ? "M" : "L"}${x(i).toFixed(1)},${y(v).toFixed(1)} `;
+      solto = false;
+    });
+    return d.trim();
+  };
+  const val = (v: number | null) => (v === null ? "—" : `${fmt(v, casas)} ${unidade}`);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Séries semanais">
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={rotulo}>
       {passos.map((v) => (
         <g key={v}>
           <line x1={m.l} x2={W - m.r} y1={y(v)} y2={y(v)} stroke={COR.grade} />
@@ -252,17 +265,17 @@ export function Linhas({
       ))}
       {series.map((s) => (
         <g key={s.nome}>
-          <path d={s.valores.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")} fill="none" stroke={s.cor}
-            strokeWidth={2} strokeDasharray={s.tracejada ? "5 4" : undefined} strokeLinejoin="round" />
-          {s.valores.map((v, i) => <circle key={i} cx={x(i)} cy={y(v)} r={3.5} fill={s.cor} stroke="#fff" strokeWidth={1.5} />)}
-          <text x={x(ult) + 6} y={y(s.valores[ult]) + 4} fontSize={11} fontWeight={600} fill="#1f2430">{s.valores[ult]}</text>
+          <path d={caminho(s.valores)} fill="none" stroke={s.cor}
+            strokeWidth={s.grossa ? 3 : 2} strokeDasharray={s.tracejada ? "5 4" : undefined} strokeLinejoin="round" />
+          {s.valores.map((v, i) => v !== null && <circle key={i} cx={x(i)} cy={y(v)} r={3.5} fill={s.cor} stroke="#fff" strokeWidth={1.5} />)}
+          {rotuloFinal && s.valores[ult] !== null && <text x={x(ult) + 6} y={y(s.valores[ult]!) + 4} fontSize={11} fontWeight={600} fill="#1f2430">{fmt(s.valores[ult]!, casas)}</text>}
         </g>
       ))}
       {rotulos.map((r, i) => (
         <g key={i}>
           {i % cada === 0 && <text x={x(i)} y={H - 8} textAnchor="middle" fontSize={10} fill={COR.eixo}>{r}</text>}
           <rect x={x(i) - largura / 2} y={m.t} width={largura} height={ih} fill="transparent">
-            <title>{`${r}\n` + series.map((s) => `${s.nome}: ${s.valores[i]} ${unidade}`).join("\n")}</title>
+            <title>{`${r}\n` + series.map((s) => `${s.nome}: ${val(s.valores[i])}`).join("\n")}</title>
           </rect>
         </g>
       ))}

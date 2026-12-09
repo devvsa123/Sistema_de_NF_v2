@@ -8,7 +8,7 @@ export async function relatorioMensal(mes: string) {
   const ini = sql`(${mes + "-01"}::date)::timestamp at time zone ${TZ}`;
   const fim = sql`((${mes + "-01"}::date + interval '1 month'))::timestamp at time zone ${TZ}`;
 
-  const [[resumo], porEtapa, porEmpresa, serie, reprovadas] = await Promise.all([
+  const [[resumo], porEtapa, porEmpresa, serie] = await Promise.all([
     sql`select
           (select count(*)::int from notas_nf where recebida_em >= ${ini} and recebida_em < ${fim}) as recebidas,
           (select coalesce(sum(valor), 0) from notas_nf where recebida_em >= ${ini} and recebida_em < ${fim}) as valor_recebido,
@@ -52,9 +52,6 @@ export async function relatorioMensal(mes: string) {
           (select avg(extract(epoch from (concluida_em - recebida_em)) / 86400) from notas_nf
              where status = 'finalizada' and concluida_em >= ini and concluida_em < fim) as tempo_medio
         from meses order by mes`,
-    sql`select n.id, n.numero, n.emit_nome, n.valor, ev.criado_em, ev.texto
-        from eventos_nf ev join notas_nf n on n.id = ev.nota_id
-        where ev.tipo = 'reprovacao' and ev.criado_em >= ${ini} and ev.criado_em < ${fim} order by ev.criado_em`,
   ]);
-  return { resumo, porEtapa, porEmpresa, serie, reprovadas };
+  return { resumo, porEtapa, porEmpresa, serie };
 }

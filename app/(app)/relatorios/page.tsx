@@ -2,11 +2,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { exigirUsuario } from "@/lib/auth";
 import { relatorioMensal } from "@/lib/relatorios";
-import { data, dias, mesAtual, moeda, nomeMes } from "@/lib/format";
+import { dias, mesAtual, moeda, nomeMes } from "@/lib/format";
 import { Indicador, Cabecalho } from "@/components/ui";
 import { BotaoImprimir } from "@/components/BotaoImprimir";
 import { RelatorioPant } from "@/components/RelatorioPant";
 import { nfsPant, podeAjustarPant } from "@/lib/pant";
+import { indicadoresTecnica } from "@/lib/indicadores";
+import { IndicadoresDesempenho, MapasDevolucao, NfParadas, NfReprovadas, TempoSetores } from "@/components/IndicadoresTecnica";
 
 export const metadata = { title: "Relatórios — Tramitação de NF" };
 
@@ -25,7 +27,7 @@ export default async function Relatorios({ searchParams }: PageProps<"/relatorio
   if (u.papel === "empresa") redirect("/notas");
   const pedido = String((await searchParams).mes ?? "");
   const mes = /^\d{4}-(0[1-9]|1[0-2])$/.test(pedido) ? pedido : mesAtual();
-  const [{ resumo: r, porEtapa, porEmpresa, serie, reprovadas }, pant, ajustaPant] = await Promise.all([relatorioMensal(mes), nfsPant(mes), podeAjustarPant(u)]);
+  const [{ resumo: r, porEtapa, porEmpresa, serie }, pant, ajustaPant, ind] = await Promise.all([relatorioMensal(mes), nfsPant(mes), podeAjustarPant(u), indicadoresTecnica(mes)]);
   const decididas = r.finalizadas + r.reprovadas;
   const maxSerie = Math.max(1, ...serie.map((s) => Math.max(s.recebidas, s.finalizadas)));
   const maxEtapa = Math.max(1, ...porEtapa.map((e) => Math.max(Number(e.media ?? 0), e.prazo_dias)));
@@ -52,6 +54,12 @@ export default async function Relatorios({ searchParams }: PageProps<"/relatorio
         Retiradas pelo fornecedor no mês: {r.retiradas}. NF em aberto hoje: {r.em_aberto}.
       </p>
 
+      <IndicadoresDesempenho d={ind} />
+
+      <NfParadas d={ind} />
+
+      <TempoSetores d={ind} />
+
       <div className="cartao overflow-x-auto">
         <h2 className="px-5 pt-5 text-[15px] font-semibold text-slate-900">Tempo médio por etapa</h2>
         <table className="tabela mt-3">
@@ -75,6 +83,8 @@ export default async function Relatorios({ searchParams }: PageProps<"/relatorio
         </table>
       </div>
 
+      <NfReprovadas d={ind} />
+
       <RelatorioPant mes={mes} lista={pant.lista} excluidas={pant.excluidas} ajusta={ajustaPant} />
 
       <div className="cartao overflow-x-auto">
@@ -97,40 +107,25 @@ export default async function Relatorios({ searchParams }: PageProps<"/relatorio
         </table>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
-        <div className="cartao overflow-x-auto">
-          <h2 className="px-5 pt-5 text-[15px] font-semibold text-slate-900">Por empresa no mês</h2>
-          <table className="tabela mt-3">
-            <thead><tr><th>Empresa</th><th>Recebidas</th><th>Finalizadas</th><th>Reprovadas</th><th className="text-right">Valor recebido</th></tr></thead>
-            <tbody>
-              {porEmpresa.length === 0 && <tr><td colSpan={5} className="text-center text-slate-500">Sem movimento no mês.</td></tr>}
-              {porEmpresa.map((e) => (
-                <tr key={e.emit_cnpj}>
-                  <td><Link href={`/notas?cnpj=${e.emit_cnpj}`} className="text-marinha hover:underline">{e.nome}</Link></td>
-                  <td>{e.recebidas}</td><td>{e.finalizadas}</td>
-                  <td className={e.reprovadas ? "text-red-600" : ""}>{e.reprovadas}</td>
-                  <td className="whitespace-nowrap text-right tabular-nums">{moeda(e.valor)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="cartao overflow-x-auto">
-          <h2 className="px-5 pt-5 text-[15px] font-semibold text-slate-900">Reprovações do mês</h2>
-          <table className="tabela mt-3">
-            <thead><tr><th>NF</th><th>Empresa</th><th>Data</th><th>Motivo</th></tr></thead>
-            <tbody>
-              {reprovadas.length === 0 && <tr><td colSpan={4} className="text-center text-slate-500">Nenhuma reprovação no mês.</td></tr>}
-              {reprovadas.map((x, i) => (
-                <tr key={i}>
-                  <td><Link href={`/notas/${x.id}`} className="font-semibold text-marinha hover:underline">{x.numero}</Link></td>
-                  <td>{x.emit_nome}</td><td className="whitespace-nowrap">{data(x.criado_em)}</td><td className="text-xs text-slate-600">{x.texto}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <div className="cartao overflow-x-auto">
+        <h2 className="px-5 pt-5 text-[15px] font-semibold text-slate-900">Por empresa no mês</h2>
+        <table className="tabela mt-3">
+          <thead><tr><th>Empresa</th><th>Recebidas</th><th>Finalizadas</th><th>Reprovadas</th><th className="text-right">Valor recebido</th></tr></thead>
+          <tbody>
+            {porEmpresa.length === 0 && <tr><td colSpan={5} className="text-center text-slate-500">Sem movimento no mês.</td></tr>}
+            {porEmpresa.map((e) => (
+              <tr key={e.emit_cnpj}>
+                <td><Link href={`/notas?cnpj=${e.emit_cnpj}`} className="text-marinha hover:underline">{e.nome}</Link></td>
+                <td>{e.recebidas}</td><td>{e.finalizadas}</td>
+                <td className={e.reprovadas ? "text-red-600" : ""}>{e.reprovadas}</td>
+                <td className="whitespace-nowrap text-right tabular-nums">{moeda(e.valor)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
+
+      <MapasDevolucao d={ind} />
     </div>
   );
 }

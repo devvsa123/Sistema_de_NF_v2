@@ -7,7 +7,7 @@ import { Cabecalho, Selo } from "@/components/ui";
 
 export const metadata = { title: "Mapas de devolução — Tramitação de NF" };
 
-/** Lista própria dos Mapas de devolução (fora da pesquisa de NF, do Gerencial e do Relatório). */
+/** Lista própria dos Mapas de devolução (fora da pesquisa de NF e do Gerencial; no Relatório mensal, só na seção própria). */
 export default async function Mapas({ searchParams }: PageProps<"/mapas">) {
   const u = await exigirUsuario();
   if (!ehInterno(u)) redirect("/notas");
@@ -17,7 +17,7 @@ export default async function Mapas({ searchParams }: PageProps<"/mapas">) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <Cabecalho titulo="Mapas de devolução" descricao="Devoluções de material dos CAM, em trâmite próprio (mesmo caminho das NF, sem a exigência de documentos). Não entram na pesquisa de NF, no Gerencial nem no Relatório mensal." />
+        <Cabecalho titulo="Mapas de devolução" descricao="Devoluções de material dos CAM, em trâmite próprio (mesmo caminho das NF, sem a exigência de documentos). Não entram na pesquisa de NF nem no Gerencial; no Relatório mensal aparecem só na seção própria." />
         <div className="flex gap-2">
           {(u.papel === "admin" || u.papel === "interno") && <Link href="/?cat=mapa" className="botao-sec h-9 text-sm">Fila de mapas</Link>}
           {podeCadastrar(u) && <Link href="/mapas/novo" className="botao h-9 text-sm">Cadastrar mapa</Link>}
