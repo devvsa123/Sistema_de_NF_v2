@@ -81,7 +81,7 @@ function PainelDia({ d, entregas, mes, hoje, fornecedores }: {
           {d.janelas.length > 0 && !d.bloqueio && (
             <FormAcao acao={acaoReservarVaga} botao="Reservar vaga" className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/40 p-3" classeBotao="botao h-10">
               <h3 className="text-sm font-semibold text-slate-900">Reservar vaga para um fornecedor</h3>
-              <p className="text-xs text-slate-600">Para entrega já combinada (ex.: por e-mail): a vaga fica marcada e o fornecedor só completa os dados da NF, escolhendo este horário.</p>
+              <p className="text-xs text-slate-600">Para entrega já combinada (ex.: por e-mail): a vaga fica marcada e o fornecedor só completa os dados da NF, escolhendo este horário. Para o fornecedor, a reserva aparece só como “do Depósito”: ele não vê quem reservou nem a observação.</p>
               <input type="hidden" name="data" value={d.data} />
               <label className="block"><span className="rotulo">Fornecedor *</span>
                 <input name="fornecedor" list="fornecedores" required className="campo" placeholder="Digite o nome ou o CNPJ" autoComplete="off" />
@@ -99,7 +99,7 @@ function PainelDia({ d, entregas, mes, hoje, fornecedores }: {
                   <input name="nome" maxLength={200} className="campo" />
                 </label>
               </div>
-              <label className="block"><span className="rotulo">Observação</span><input name="obs" maxLength={300} className="campo" placeholder="ex.: combinado por e-mail em 05/12" /></label>
+              <label className="block"><span className="rotulo">Observação <span className="font-normal normal-case text-slate-500">(interna: o fornecedor não vê)</span></span><input name="obs" maxLength={300} className="campo" placeholder="ex.: combinado por e-mail em 05/12" /></label>
               <label className="flex items-start gap-2 text-sm text-slate-700">
                 <input type="checkbox" name="exclusivo" value="1" className="mt-0.5" />
                 <span><strong>Dia exclusivo deste fornecedor</strong>: os outros fornecedores não verão vagas neste dia.</span>

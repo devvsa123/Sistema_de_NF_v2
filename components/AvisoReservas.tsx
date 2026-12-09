@@ -12,7 +12,7 @@ export function AvisoReservas({ reservas, novo = true }: { reservas: ReservaForn
       <p className="font-semibold">📅 O Depósito reservou {reservas.length === 1 ? "uma vaga" : `${reservas.length} vagas`} para a sua entrega:</p>
       <ul className="mt-1 list-disc space-y-0.5 pl-5">
         {reservas.map((r) => (
-          <li key={r.id}><strong>{dia(r.data)}</strong>, {r.inicio < "12:00" ? "manhã" : "tarde"} ({r.inicio}–{r.fim}){r.obs ? ` · ${r.obs}` : ""}</li>
+          <li key={r.id}><strong>{dia(r.data)}</strong>, {r.inicio < "12:00" ? "manhã" : "tarde"} ({r.inicio}–{r.fim})</li>
         ))}
       </ul>
       <p className="mt-1.5">Envie a NF{novo ? <> em <Link href="/agendamentos/novo" className="font-semibold underline">+ Novo agendamento</Link></> : ""} e, na escolha do horário, marque o horário reservado (ele aparece como “Reservado para você”).</p>

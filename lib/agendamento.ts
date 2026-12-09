@@ -184,15 +184,17 @@ export async function vagasParaFornecedor(cnpj: string, ignorar?: number) {
   let inicio = de;
   for (const r of minhas) { if (r.data < inicio) inicio = r.data; if (r.data > ate) ate = r.data; }
   return (await agenda(inicio, ate, ignorar, cnpj))
-    .filter((d) => (d.data >= de || reservados.has(d.data)) && !d.bloqueio && !d.exclusivoDe && d.janelas.some((j) => j.livres > 0));
+    .filter((d) => (d.data >= de || reservados.has(d.data)) && !d.bloqueio && !d.exclusivoDe && d.janelas.some((j) => j.livres > 0))
+    .map((d) => ({ ...d, reservas: [] })); // o fornecedor não recebe os dados das reservas (quem reservou, observação, outras empresas)
 }
 
-export type ReservaFornecedor = Omit<ReservaDia, "usada"> & { inicio: string; fim: string; criado_em: Date };
+/** O que o fornecedor sabe da reserva: só o dia e o horário (nunca quem reservou nem a observação interna). */
+export type ReservaFornecedor = { id: number; data: string; janela_id: number; inicio: string; fim: string; criado_em: Date };
 /** Vagas reservadas para o fornecedor, de hoje em diante, que ele ainda não usou (não agendou no dia). */
 export async function reservasDoFornecedor(cnpj: string): Promise<ReservaFornecedor[]> {
   const hoje = await hojeSP();
   return sql<ReservaFornecedor[]>`
-    select r.id, to_char(r.data, 'YYYY-MM-DD') as data, r.janela_id, r.empresa_cnpj, r.empresa_nome, r.exclusivo, r.obs, r.criado_por, r.criado_em,
+    select r.id, to_char(r.data, 'YYYY-MM-DD') as data, r.janela_id, r.criado_em,
            to_char(j.inicio, 'HH24:MI') as inicio, to_char(j.fim, 'HH24:MI') as fim
     from agendamento_reservas r join agendamento_janelas j on j.id = r.janela_id
     where r.cancelado_em is null and r.empresa_cnpj = ${cnpj} and r.data >= ${hoje}::date
