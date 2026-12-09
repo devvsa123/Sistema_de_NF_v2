@@ -6,7 +6,7 @@ import { exigirUsuario, type Usuario } from "@/lib/auth";
 import { guardarParte, montarEnvio, TAMANHO_MAX } from "@/lib/documentos";
 import {
   analisarAgendamento, bloquearDia, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, enviarMensagem, iniciarAgendamento, mensagensDoAgendamento, type MensagemChat,
-  marcarNaoCompareceu, registrarChegada, definirSemLaudo, salvarConfigAgendamento, salvarJanelas, type TipoArquivo, darCiencia, excluirAgendamento
+  marcarNaoCompareceu, registrarChegada, reservarVaga, cancelarReserva, definirSemLaudo, salvarConfigAgendamento, salvarJanelas, type TipoArquivo, darCiencia, excluirAgendamento
 } from "@/lib/agendamento";
 import type { Estado } from "@/components/FormAcao";
 
@@ -181,6 +181,25 @@ export async function acaoDesbloquearDia(_: Estado, f: FormData): Promise<Estado
   revalidatePath("/admin/agendamento");
   revalidatePath("/agendamentos/calendario");
   return { ok: "Bloqueio removido." };
+}
+
+export async function acaoReservarVaga(_: Estado, f: FormData): Promise<Estado> {
+  let r;
+  try {
+    r = await reservarVaga(await exigirUsuario(), {
+      data: campo(f, "data"), janelaId: Number(campo(f, "janela")), fornecedor: campo(f, "fornecedor"), nome: campo(f, "nome"),
+      exclusivo: f.get("exclusivo") === "1", obs: campo(f, "obs"),
+    });
+  } catch (e) { return { erro: msg(e) }; }
+  revalidatePath("/agendamentos/calendario");
+  return { ok: `Vaga reservada para ${r.nome} em ${r.quando}. O fornecedor vê a reserva ao entrar e escolhe esse horário ao enviar a NF.` };
+}
+
+export async function acaoCancelarReserva(_: Estado, f: FormData): Promise<Estado> {
+  let nome;
+  try { nome = await cancelarReserva(await exigirUsuario(), Number(campo(f, "id"))); } catch (e) { return { erro: msg(e) }; }
+  revalidatePath("/agendamentos/calendario");
+  return { ok: `Reserva de ${nome} cancelada.` };
 }
 
 /** Chat do agendamento: mensagens atuais (a tela consulta de tempos em tempos). */

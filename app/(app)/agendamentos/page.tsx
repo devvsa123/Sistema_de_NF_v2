@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { exigirUsuario } from "@/lib/auth";
-import { contarPendentes, dataBR, listarAgendamentos, limparRascunhos, NOME_STATUS_AG, podeAnalisarAgendamento } from "@/lib/agendamento";
+import { contarPendentes, dataBR, listarAgendamentos, limparRascunhos, NOME_STATUS_AG, podeAnalisarAgendamento, reservasDoFornecedor } from "@/lib/agendamento";
+import { AvisoReservas } from "@/components/AvisoReservas";
 import { Cabecalho, Indicador, Vazio } from "@/components/ui";
 import { SeloAgendamento } from "@/components/SeloAgendamento";
 import { dataHora, moeda } from "@/lib/format";
@@ -19,7 +20,8 @@ export default async function Agendamentos({ searchParams }: PageProps<"/agendam
   const status = typeof sp.status === "string" ? sp.status : fornecedor ? "" : "ativos";
   const q = typeof sp.q === "string" ? sp.q : "";
   await limparRascunhos();
-  const [lista, analista, pend] = await Promise.all([listarAgendamentos(u, { status, q }), podeAnalisarAgendamento(u), fornecedor ? null : contarPendentes()]);
+  const [lista, analista, pend, reservas] = await Promise.all([listarAgendamentos(u, { status, q }), podeAnalisarAgendamento(u), fornecedor ? null : contarPendentes(),
+    fornecedor && u.empresa_cnpj ? reservasDoFornecedor(u.empresa_cnpj) : Promise.resolve([])]);
   const qs = (s: string) => `/agendamentos?${new URLSearchParams({ ...(s ? { status: s } : { status: "" }), ...(q ? { q } : {}) })}`;
 
   return (
@@ -33,6 +35,8 @@ export default async function Agendamentos({ searchParams }: PageProps<"/agendam
           {fornecedor && <Link href="/agendamentos/novo" className="botao">+ Novo agendamento</Link>}
         </div>
       </Cabecalho>
+
+      <AvisoReservas reservas={reservas} />
 
       {pend && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

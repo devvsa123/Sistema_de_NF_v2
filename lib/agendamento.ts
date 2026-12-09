@@ -106,41 +106,66 @@ export const janelas = () => sql<Janela[]>`select id, dia_semana, to_char(inicio
                                            from agendamento_janelas order by dia_semana, inicio`;
 export const bloqueios = () => sql<{ data: string; motivo: string }[]>`select to_char(data, 'YYYY-MM-DD') as data, motivo from agendamento_bloqueios where data >= current_date - 30 order by data`;
 
+/** Vaga reservada pelo Depósito para um fornecedor (aguardando ele enviar a NF). usada = o fornecedor já agendou no dia. */
+export type ReservaDia = { id: number; data: string; janela_id: number; empresa_cnpj: string; empresa_nome: string; exclusivo: boolean; obs: string | null; criado_por: string; usada: boolean };
+
 export type DiaAgenda = {
   data: string; // AAAA-MM-DD
   bloqueio: string | null;
+  // dia exclusivo de um fornecedor (reserva "exclusiva"): para os outros fornecedores o dia não tem vagas.
+  // Vem preenchido quando o dia é de OUTRO fornecedor (ou, sem fornecedor informado, para o Depósito ver).
+  exclusivoDe: string | null;
+  reservas: ReservaDia[];
   // capacidade e ocupadas contam FORNECEDORES distintos (cada um entrega quantas NF quiser na sua vaga); nfs = entregas (NF) marcadas;
-  // minha = este fornecedor já tem entrega na janela (pode juntar mais NF nela, mesmo com a janela cheia)
-  janelas: { id: number; inicio: string; fim: string; capacidade: number; ocupadas: number; livres: number; nfs: number; minha: boolean }[];
+  // minha = este fornecedor já tem entrega (ou vaga reservada) na janela (pode juntar mais NF nela, mesmo com a janela cheia);
+  // reservada = a vaga foi reservada pelo Depósito para este fornecedor e ele ainda não agendou no dia
+  janelas: { id: number; inicio: string; fim: string; capacidade: number; ocupadas: number; livres: number; nfs: number; minha: boolean; reservada: boolean }[];
 };
 
 const hojeSP = async () => (await sql`select to_char((now() at time zone 'America/Sao_Paulo')::date, 'YYYY-MM-DD') as d`)[0].d as string;
 const somaDias = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
-/** Dias com as janelas e as vagas (entregas solicitadas, com ajustes pedidos ou confirmadas ocupam a vaga). */
+/** Reservas ativas (não canceladas) entre as datas. */
+const reservasEntre = (de: string, ate: string) => sql<Omit<ReservaDia, "usada">[]>`
+  select id, to_char(data, 'YYYY-MM-DD') as data, janela_id, empresa_cnpj, empresa_nome, exclusivo, obs, criado_por
+  from agendamento_reservas where cancelado_em is null and data between ${de}::date and ${ate}::date order by data, id`;
+
+/**
+ * Dias com as janelas e as vagas (entregas solicitadas, com ajustes pedidos ou confirmadas ocupam a vaga; a vaga reservada
+ * para um fornecedor também ocupa, até ele agendar no dia).
+ */
 export async function agenda(de: string, ate: string, ignorar?: number, cnpj?: string | null): Promise<DiaAgenda[]> {
-  const [js, bl, ocup] = await Promise.all([
+  const [js, bl, ocup, res] = await Promise.all([
     janelas(),
     sql<{ data: string; motivo: string }[]>`select to_char(data, 'YYYY-MM-DD') as data, motivo from agendamento_bloqueios where data between ${de}::date and ${ate}::date`,
     sql<{ data: string; janela_id: number; n: number; empresas: string[] }[]>`
       select to_char(data, 'YYYY-MM-DD') as data, janela_id, count(*)::int as n, array_agg(distinct empresa_cnpj) as empresas from agendamentos
       where status in ('solicitado', 'ajustes', 'confirmado') and data between ${de}::date and ${ate}::date and id <> ${ignorar ?? 0}
       group by 1, 2`,
+    reservasEntre(de, ate),
   ]);
   const dias: DiaAgenda[] = [];
   for (let d = de; d <= ate; d = somaDias(d, 1)) {
     const semana = new Date(`${d}T12:00:00Z`).getUTCDay();
+    const doDia = ocup.filter((x) => x.data === d);
+    const agendaramNoDia = new Set(doDia.flatMap((x) => x.empresas));
+    const reservas: ReservaDia[] = res.filter((r) => r.data === d).map((r) => ({ ...r, usada: agendaramNoDia.has(r.empresa_cnpj) }));
+    const excl = reservas.find((r) => r.exclusivo);
     dias.push({
       data: d,
       bloqueio: bl.find((b) => b.data === d)?.motivo ?? null,
+      exclusivoDe: excl && excl.empresa_cnpj !== cnpj ? excl.empresa_nome : null,
+      reservas,
       janelas: js.filter((j) => j.ativo && j.dia_semana === semana).map((j) => {
-        const o = ocup.find((x) => x.data === d && x.janela_id === j.id);
-        const empresas = o?.empresas ?? [];
-        const minha = !!cnpj && empresas.includes(cnpj);
-        const ocupadas = empresas.length;
+        const o = doDia.find((x) => x.janela_id === j.id);
+        const pendentes = reservas.filter((r) => r.janela_id === j.id && !r.usada);
+        const empresas = new Set([...(o?.empresas ?? []), ...pendentes.map((r) => r.empresa_cnpj)]);
+        const minha = !!cnpj && empresas.has(cnpj);
+        const ocupadas = empresas.size;
         // para o fornecedor que já está na janela, a vaga dele não conta como ocupada por outro
         const livres = minha ? Math.max(1, j.capacidade - ocupadas + 1) : Math.max(0, j.capacidade - ocupadas);
-        return { id: j.id, inicio: j.inicio, fim: j.fim, capacidade: j.capacidade, ocupadas, livres, nfs: o?.n ?? 0, minha };
+        return { id: j.id, inicio: j.inicio, fim: j.fim, capacidade: j.capacidade, ocupadas, livres, nfs: o?.n ?? 0, minha,
+          reservada: !!cnpj && pendentes.some((r) => r.empresa_cnpj === cnpj) };
       }),
     });
   }
@@ -152,7 +177,27 @@ export async function vagasParaFornecedor(cnpj: string, ignorar?: number) {
   const cfg = await configAgendamento();
   const hoje = await hojeSP();
   const de = somaDias(hoje, Math.max(1, cfg.antecedencia));
-  return (await agenda(de, somaDias(hoje, cfg.horizonte), ignorar, cnpj)).filter((d) => !d.bloqueio && d.janelas.some((j) => j.livres > 0));
+  let ate = somaDias(hoje, cfg.horizonte);
+  // a vaga reservada pelo Depósito vale mesmo dentro da antecedência mínima ou além do horizonte
+  const minhas = await reservasDoFornecedor(cnpj);
+  const reservados = new Set(minhas.map((r) => r.data));
+  let inicio = de;
+  for (const r of minhas) { if (r.data < inicio) inicio = r.data; if (r.data > ate) ate = r.data; }
+  return (await agenda(inicio, ate, ignorar, cnpj))
+    .filter((d) => (d.data >= de || reservados.has(d.data)) && !d.bloqueio && !d.exclusivoDe && d.janelas.some((j) => j.livres > 0));
+}
+
+export type ReservaFornecedor = Omit<ReservaDia, "usada"> & { inicio: string; fim: string; criado_em: Date };
+/** Vagas reservadas para o fornecedor, de hoje em diante, que ele ainda não usou (não agendou no dia). */
+export async function reservasDoFornecedor(cnpj: string): Promise<ReservaFornecedor[]> {
+  const hoje = await hojeSP();
+  return sql<ReservaFornecedor[]>`
+    select r.id, to_char(r.data, 'YYYY-MM-DD') as data, r.janela_id, r.empresa_cnpj, r.empresa_nome, r.exclusivo, r.obs, r.criado_por, r.criado_em,
+           to_char(j.inicio, 'HH24:MI') as inicio, to_char(j.fim, 'HH24:MI') as fim
+    from agendamento_reservas r join agendamento_janelas j on j.id = r.janela_id
+    where r.cancelado_em is null and r.empresa_cnpj = ${cnpj} and r.data >= ${hoje}::date
+      and not exists (select 1 from agendamentos a where a.empresa_cnpj = r.empresa_cnpj and a.data = r.data and a.status in ('solicitado', 'ajustes', 'confirmado'))
+    order by r.data, j.inicio`;
 }
 
 /** Para o Depósito: todas as janelas de hoje até o horizonte (pode encaixar acima da capacidade). */
@@ -166,12 +211,17 @@ async function conferirVaga(data: string, janelaId: number, ignorar: number | nu
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) throw new Error("Escolha a data da entrega.");
   const cfg = await configAgendamento();
   const hoje = await hojeSP();
+  const [reserva] = await sql`select 1 from agendamento_reservas where cancelado_em is null and empresa_cnpj = ${cnpj} and data = ${data}::date limit 1`;
   if (!interno) {
-    if (data < somaDias(hoje, Math.max(1, cfg.antecedencia))) throw new Error(`A entrega precisa ser agendada com pelo menos ${cfg.antecedencia} dia(s) de antecedência.`);
-    if (data > somaDias(hoje, cfg.horizonte)) throw new Error(`Só é possível agendar até ${cfg.horizonte} dias à frente.`);
+    if (reserva) { if (data < hoje) throw new Error("A data não pode ser no passado."); }
+    else {
+      if (data < somaDias(hoje, Math.max(1, cfg.antecedencia))) throw new Error(`A entrega precisa ser agendada com pelo menos ${cfg.antecedencia} dia(s) de antecedência.`);
+      if (data > somaDias(hoje, cfg.horizonte)) throw new Error(`Só é possível agendar até ${cfg.horizonte} dias à frente.`);
+    }
   } else if (data < hoje) throw new Error("A data não pode ser no passado.");
   const [dia] = await agenda(data, data, ignorar ?? undefined, cnpj);
   if (dia.bloqueio) throw new Error(`Não há recebimento em ${data.split("-").reverse().join("/")}: ${dia.bloqueio}.`);
+  if (dia.exclusivoDe && !interno) throw new Error(`O dia ${data.split("-").reverse().join("/")} está reservado pelo Depósito para outra entrega. Escolha outro dia.`);
   const j = dia.janelas.find((x) => x.id === Number(janelaId));
   if (!j) throw new Error("Escolha um horário de entrega válido para o dia.");
   if (j.livres <= 0 && !interno) throw new Error("Este horário acabou de ser preenchido. Escolha outro dia ou horário.");
@@ -577,6 +627,49 @@ export async function bloquearDia(u: Usuario, data: string, motivo: string) {
 export async function desbloquearDia(u: Usuario, data: string) {
   if (u.papel !== "admin" && !(await podeAnalisarAgendamento(u))) throw new Error("Seu perfil não altera bloqueios.");
   await sql`delete from agendamento_bloqueios where data = ${data}::date`;
+}
+
+/** Fornecedores para a reserva de vaga: os cadastrados (com e sem login), do mais usado ao menos usado. */
+export async function fornecedoresParaReserva() {
+  return sql<{ cnpj: string; nome: string; login: boolean }[]>`
+    select e.cnpj, e.nome, exists (select 1 from usuarios u where u.empresa_cnpj = e.cnpj and u.papel = 'empresa' and u.ativo) as login
+    from empresas e order by (select count(*) from agendamentos a where a.empresa_cnpj = e.cnpj) desc, e.nome limit 2000`;
+}
+
+/**
+ * O Depósito reserva uma vaga (dia e janela) para um fornecedor: a entrega foi combinada fora do sistema e a vaga fica
+ * marcada, aguardando o fornecedor enviar a NF. "exclusivo": o dia fica só para este fornecedor.
+ */
+export async function reservarVaga(u: Usuario, d: { data: string; janelaId: number; fornecedor: string; nome?: string; exclusivo: boolean; obs?: string }) {
+  if (!(await podeAnalisarAgendamento(u))) throw new Error("Só quem atende os fornecedores reserva vagas.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.data)) throw new Error("Escolha o dia.");
+  if (d.data < (await hojeSP())) throw new Error("O dia não pode ser no passado.");
+  const cnpjF = soDigitos(d.fornecedor).slice(-14);
+  if (cnpjF.length !== 14) throw new Error("Escolha o fornecedor na lista (ou digite o CNPJ com 14 dígitos).");
+  const [emp] = await sql`select nome from empresas where cnpj = ${cnpjF}`;
+  const nome = (emp?.nome as string | undefined) ?? texto(d.nome, 200);
+  if (!nome) throw new Error("Este CNPJ ainda não está cadastrado: informe também o nome do fornecedor.");
+  const [dia] = await agenda(d.data, d.data, undefined, cnpjF);
+  if (dia.bloqueio) throw new Error(`O dia está bloqueado (${dia.bloqueio}). Desbloqueie antes de reservar.`);
+  const j = dia.janelas.find((x) => x.id === Number(d.janelaId));
+  if (!j) throw new Error("Escolha um horário de recebimento válido para o dia.");
+  if (dia.exclusivoDe) throw new Error(`O dia já é exclusivo de ${dia.exclusivoDe}.`);
+  if (dia.reservas.some((r) => !r.usada && r.empresa_cnpj === cnpjF)) throw new Error(`${nome} já tem vaga reservada neste dia.`);
+  if (d.exclusivo) {
+    const outros = await sql`select distinct empresa_nome from agendamentos where data = ${d.data}::date and status in ('solicitado', 'ajustes', 'confirmado') and empresa_cnpj <> ${cnpjF}`;
+    const nomes = [...outros.map((o) => o.empresa_nome as string), ...dia.reservas.filter((r) => !r.usada && r.empresa_cnpj !== cnpjF).map((r) => r.empresa_nome)];
+    if (nomes.length) throw new Error(`Para deixar o dia exclusivo, o dia não pode ter entregas de outros fornecedores (${[...new Set(nomes)].join(", ")}).`);
+  }
+  await sql`insert into agendamento_reservas (data, janela_id, empresa_cnpj, empresa_nome, exclusivo, obs, criado_por)
+            values (${d.data}::date, ${j.id}, ${cnpjF}, ${nome}, ${d.exclusivo}, ${texto(d.obs, 300)}, ${u.nome})`;
+  return { nome, quando: `${d.data.split("-").reverse().join("/")}, ${j.inicio}–${j.fim}` };
+}
+
+export async function cancelarReserva(u: Usuario, id: number) {
+  if (!(await podeAnalisarAgendamento(u))) throw new Error("Só quem atende os fornecedores cancela reservas.");
+  const [r] = await sql`update agendamento_reservas set cancelado_em = now(), cancelado_por = ${u.nome} where id = ${id} and cancelado_em is null returning empresa_nome`;
+  if (!r) throw new Error("Reserva não encontrada (talvez já cancelada).");
+  return r.empresa_nome as string;
 }
 
 /** Rascunhos abandonados (mais de 15 dias) são descartados. */

@@ -309,6 +309,9 @@ Um caso que vale conhecer antes de replicar:
   - Tempo de Perícia de Material e Tempo de Arrecadação, com metas e a série do ano;
   - NF em Perícia e em Contagem hoje; tempo das NF nos setores mês a mês;
   - acompanhamento das NF reprovadas e dos Mapas de devolução (por ano, por CAM e situação).
+- **Calendário de entregas interativo** (059): tocando no dia, o Depósito bloqueia/desbloqueia o dia e **reserva a vaga
+  para um fornecedor** (entrega combinada por e-mail). A reserva ocupa a vaga até o fornecedor agendar no dia, aparece
+  para ele no sino e já vem marcada na escolha do horário; pode deixar o **dia exclusivo** do fornecedor.
 
 ---
 
@@ -337,6 +340,7 @@ a cada build.
 | 052–054 | Entrega da falta, ciência, grade por fornecedor e declarações |
 | 055–057 | Caixas por NF, dispensas do pacote, itens do estoque cadastrados à mão |
 | 058 | Ajustes manuais da lista de NF que subsidiam PANT |
+| 059 | Reserva de vaga de entrega para um fornecedor |
 
 A primeira linha de cada arquivo `.sql` explica o motivo da mudança.
 

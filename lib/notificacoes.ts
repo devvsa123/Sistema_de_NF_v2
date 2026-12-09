@@ -1,7 +1,7 @@
 import "server-only";
 import { sql } from "./db";
 import { podeGerirUsuarios, type Usuario } from "./auth";
-import { podeAnalisarAgendamento } from "./agendamento";
+import { podeAnalisarAgendamento, reservasDoFornecedor } from "./agendamento";
 import { cnpj } from "./format";
 
 /**
@@ -30,6 +30,11 @@ export async function notificacoesDe(u: Usuario): Promise<Notificacao[]> {
       left join agendamento_leituras l on l.agendamento_id = a.id and l.usuario_id = ${u.id}
       where a.empresa_cnpj = ${u.empresa_cnpj ?? "-"} and e.criado_em > coalesce(l.lido_em, '-infinity')
       order by a.id, e.criado_em desc limit 30`;
+    // vagas reservadas pelo Depósito, aguardando o fornecedor enviar a NF (somem quando ele agenda no dia)
+    for (const r of u.empresa_cnpj ? await reservasDoFornecedor(u.empresa_cnpj) : [])
+      saida.push({ chave: `res:${r.id}`, tipo: "novidade", titulo: "Vaga reservada para a sua entrega",
+        texto: `${r.data.split("-").reverse().join("/")}, ${r.inicio}–${r.fim}. Envie a NF em Novo agendamento e escolha este horário.`,
+        href: "/agendamentos/novo", em: r.criado_em.toISOString() });
     for (const x of nov)
       saida.push({ chave: `ag:${x.id}:${x.criado_em.getTime()}`, tipo: x.mensagem ? "mensagem" : "novidade",
         titulo: `${x.mensagem ? "Mensagem do Depósito" : "Atualização"} · entrega ${x.codigo} (NF ${x.numero_nf})${x.n > 1 ? ` · ${x.n} novidades` : ""}`,

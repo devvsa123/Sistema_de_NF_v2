@@ -60,13 +60,16 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
   // janelas: o fornecedor escolhe entre as vagas; o Depósito vê todas as janelas (pode encaixar acima da capacidade)
   const vagas = editavel ? await vagasParaFornecedor(a.empresa_cnpj, a.id) : [];
   const atual = a.data && a.janela_id ? `${a.data}|${a.janela_id}` : "";
+  // vaga reservada pelo Depósito para este fornecedor: vem marcada (a primeira) e os dias reservados aparecem primeiro
+  const reservadaPadrao = vagas.flatMap((d) => d.janelas.filter((j) => j.reservada).map((j) => `${d.data}|${j.id}`))[0] ?? "";
+  vagas.sort((x, y) => Number(y.janelas.some((j) => j.reservada)) - Number(x.janelas.some((j) => j.reservada)) || x.data.localeCompare(y.data));
   let opcoesAnalise: { valor: string; rotulo: string }[] = [];
   if (analista && ["solicitado", "ajustes", "confirmado"].includes(a.status)) {
     const dias = await agendaDoDeposito(a.id, a.empresa_cnpj);
     // a vaga é por fornecedor: quem já tem entrega na janela junta mais NF nela sem ocupar outra vaga
     opcoesAnalise = dias.filter((d) => !d.bloqueio).flatMap((d) => d.janelas.map((j) => ({
       valor: `${d.data}|${j.id}`,
-      rotulo: `${diaFmt(d.data)} · ${j.inicio}–${j.fim} · ${j.ocupadas}/${j.capacidade} fornecedor(es)${j.minha ? " · já tem entrega deste fornecedor" : j.livres > 0 ? "" : " · lotado (encaixe)"}`,
+      rotulo: `${diaFmt(d.data)} · ${j.inicio}–${j.fim} · ${j.ocupadas}/${j.capacidade} fornecedor(es)${j.reservada ? " · vaga reservada para este fornecedor" : j.minha ? " · já tem entrega deste fornecedor" : j.livres > 0 ? "" : " · lotado (encaixe)"}${d.exclusivoDe ? ` · dia exclusivo de ${d.exclusivoDe}` : ""}`,
     })));
     if (atual && !opcoesAnalise.some((o) => o.valor === atual)) opcoesAnalise.unshift({ valor: atual, rotulo: `${diaFmt(a.data ?? "")} · ${a.inicio}–${a.fim} (pedido)` });
   }
@@ -218,13 +221,14 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
                   {vagas.length === 0 ? <p className="text-sm text-red-700">Não há horários livres nos próximos {cfg.horizonte} dias. Fale com o Depósito pela conversa.</p> : (
                     <div className="mt-1 grid max-h-96 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 2xl:grid-cols-3">
                       {vagas.map((d) => (
-                        <div key={d.data} className="rounded-lg border border-slate-200 p-2">
+                        <div key={d.data} className={`rounded-lg border p-2 ${d.janelas.some((j) => j.reservada) ? "border-dashed border-violet-400 bg-violet-50" : "border-slate-200"}`}>
                           <p className="text-xs font-semibold text-slate-700">{diaFmt(d.data)}</p>
                           <div className="mt-1 space-y-1">
                             {d.janelas.filter((j) => j.livres > 0).map((j) => (
                               <label key={j.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-slate-50 has-[:checked]:bg-marinha has-[:checked]:text-white">
-                                <input type="radio" name="janela" value={`${d.data}|${j.id}`} required defaultChecked={atual === `${d.data}|${j.id}`} />
+                                <input type="radio" name="janela" value={`${d.data}|${j.id}`} required defaultChecked={atual ? atual === `${d.data}|${j.id}` : j.reservada && `${d.data}|${j.id}` === reservadaPadrao} />
                                 <span className="whitespace-nowrap">{j.inicio < "12:00" ? "Manhã" : "Tarde"} · {j.inicio}–{j.fim}</span>
+                                {j.reservada && <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold text-violet-900">Reservado para você</span>}
                               </label>
                             ))}
                           </div>
