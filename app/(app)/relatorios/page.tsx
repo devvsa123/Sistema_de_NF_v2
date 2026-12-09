@@ -5,6 +5,8 @@ import { relatorioMensal } from "@/lib/relatorios";
 import { data, dias, mesAtual, moeda, nomeMes } from "@/lib/format";
 import { Indicador, Cabecalho } from "@/components/ui";
 import { BotaoImprimir } from "@/components/BotaoImprimir";
+import { RelatorioPant } from "@/components/RelatorioPant";
+import { nfsPant, podeAjustarPant } from "@/lib/pant";
 
 export const metadata = { title: "Relatórios — Tramitação de NF" };
 
@@ -23,7 +25,7 @@ export default async function Relatorios({ searchParams }: PageProps<"/relatorio
   if (u.papel === "empresa") redirect("/notas");
   const pedido = String((await searchParams).mes ?? "");
   const mes = /^\d{4}-(0[1-9]|1[0-2])$/.test(pedido) ? pedido : mesAtual();
-  const { resumo: r, porEtapa, porEmpresa, serie, reprovadas } = await relatorioMensal(mes);
+  const [{ resumo: r, porEtapa, porEmpresa, serie, reprovadas }, pant, ajustaPant] = await Promise.all([relatorioMensal(mes), nfsPant(mes), podeAjustarPant(u)]);
   const decididas = r.finalizadas + r.reprovadas;
   const maxSerie = Math.max(1, ...serie.map((s) => Math.max(s.recebidas, s.finalizadas)));
   const maxEtapa = Math.max(1, ...porEtapa.map((e) => Math.max(Number(e.media ?? 0), e.prazo_dias)));
@@ -72,6 +74,8 @@ export default async function Relatorios({ searchParams }: PageProps<"/relatorio
           </tbody>
         </table>
       </div>
+
+      <RelatorioPant mes={mes} lista={pant.lista} excluidas={pant.excluidas} ajusta={ajustaPant} />
 
       <div className="cartao overflow-x-auto">
         <h2 className="px-5 pt-5 text-[15px] font-semibold text-slate-900">Últimos 12 meses</h2>

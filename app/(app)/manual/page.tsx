@@ -436,6 +436,7 @@ export default async function Manual() {
     {
       id: "relatorio", titulo: "Relatório mensal", para: INTERNOS, conteudo: <>
         <p>Em <Ir href="/relatorios">Relatório mensal</Ir>, escolha o mês para ver NF recebidas, finalizadas e reprovadas (com percentuais), tempo médio de tramitação, tempo por etapa, comparação com os últimos 12 meses, resumo por empresa e as reprovações do mês. Use <B>Imprimir / PDF</B> para gerar o documento.</p>
+        <p className="mt-2">O quadro <B>NF que subsidiam PANT</B> (Proposta de Alteração de Norma Técnica) lista as NF <B>reprovadas pela Perícia</B> (visual ou laboratorial) e <B>aprovadas pela Técnica</B> (Aprovado ou Aprovado por Decisão Gerencial) <B>e pelo Diretor</B> (Arrecadar ou Arrecadar Parcialmente), no mês da resolução do Diretor. Para cada NF aparecem o resultado e as observações da Perícia e os comentários da Técnica e do Diretor no parecer, que orientam a PANT, para registro nas reuniões mensais. A <B>Técnica</B> e o <B>administrador geral</B> podem <B>incluir</B> uma NF na lista do mês (pelo número, dizendo o que a PANT deve tratar) e <B>retirar da lista</B> uma NF que não gera PANT (com o motivo); os dois ajustes podem ser desfeitos e ficam no histórico da NF.</p>
       </>,
     },
     {
