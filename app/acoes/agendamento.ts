@@ -6,7 +6,7 @@ import { exigirUsuario, type Usuario } from "@/lib/auth";
 import { guardarParte, montarEnvio, TAMANHO_MAX } from "@/lib/documentos";
 import {
   analisarAgendamento, bloquearDia, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, enviarMensagem, iniciarAgendamento, mensagensDoAgendamento, type MensagemChat,
-  marcarNaoCompareceu, registrarChegada, reservarVaga, cancelarReserva, definirSemLaudo, salvarConfigAgendamento, salvarJanelas, type TipoArquivo, darCiencia, excluirAgendamento
+  marcarNaoCompareceu, registrarChegada, reservarVaga, cancelarReserva, bloquearHorario, desbloquearHorario, definirSemLaudo, salvarConfigAgendamento, salvarJanelas, type TipoArquivo, darCiencia, excluirAgendamento
 } from "@/lib/agendamento";
 import type { Estado } from "@/components/FormAcao";
 
@@ -181,6 +181,19 @@ export async function acaoDesbloquearDia(_: Estado, f: FormData): Promise<Estado
   revalidatePath("/admin/agendamento");
   revalidatePath("/agendamentos/calendario");
   return { ok: "Bloqueio removido." };
+}
+
+export async function acaoBloquearHorario(_: Estado, f: FormData): Promise<Estado> {
+  let q;
+  try { q = await bloquearHorario(await exigirUsuario(), campo(f, "data"), Number(campo(f, "janela")), campo(f, "motivo")); } catch (e) { return { erro: msg(e) }; }
+  revalidatePath("/agendamentos/calendario");
+  return { ok: `Horário bloqueado: ${q}.` };
+}
+
+export async function acaoDesbloquearHorario(_: Estado, f: FormData): Promise<Estado> {
+  try { await desbloquearHorario(await exigirUsuario(), campo(f, "data"), Number(campo(f, "janela"))); } catch (e) { return { erro: msg(e) }; }
+  revalidatePath("/agendamentos/calendario");
+  return { ok: "Horário desbloqueado." };
 }
 
 export async function acaoReservarVaga(_: Estado, f: FormData): Promise<Estado> {

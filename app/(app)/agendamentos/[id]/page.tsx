@@ -69,7 +69,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
     // a vaga é por fornecedor: quem já tem entrega na janela junta mais NF nela sem ocupar outra vaga
     opcoesAnalise = dias.filter((d) => !d.bloqueio).flatMap((d) => d.janelas.map((j) => ({
       valor: `${d.data}|${j.id}`,
-      rotulo: `${diaFmt(d.data)} · ${j.inicio}–${j.fim} · ${j.ocupadas}/${j.capacidade} fornecedor(es)${j.reservada ? " · vaga reservada para este fornecedor" : j.minha ? " · já tem entrega deste fornecedor" : j.livres > 0 ? "" : " · lotado (encaixe)"}${d.exclusivoDe ? ` · dia exclusivo de ${d.exclusivoDe}` : ""}`,
+      rotulo: `${diaFmt(d.data)} · ${j.inicio}–${j.fim} · ${j.ocupadas}/${j.capacidade} fornecedor(es)${j.bloqueio ? " · horário bloqueado (encaixe)" : j.reservada ? " · vaga reservada para este fornecedor" : j.minha ? " · já tem entrega deste fornecedor" : j.livres > 0 ? "" : " · lotado (encaixe)"}${d.exclusivoDe ? ` · dia exclusivo de ${d.exclusivoDe}` : ""}`,
     })));
     if (atual && !opcoesAnalise.some((o) => o.valor === atual)) opcoesAnalise.unshift({ valor: atual, rotulo: `${diaFmt(a.data ?? "")} · ${a.inicio}–${a.fim} (pedido)` });
   }

@@ -312,6 +312,8 @@ Um caso que vale conhecer antes de replicar:
 - **Calendário de entregas interativo** (059): tocando no dia, o Depósito bloqueia/desbloqueia o dia e **reserva a vaga
   para um fornecedor** (entrega combinada por e-mail). A reserva ocupa a vaga até o fornecedor agendar no dia, aparece
   para ele no sino e já vem marcada na escolha do horário; pode deixar o **dia exclusivo** do fornecedor.
+- **Bloqueio de um horário numa data** (060): no mesmo painel do dia, o Depósito bloqueia só a manhã ou só a tarde
+  (ex.: sexta sem a tarde). O fornecedor deixa de ver o horário; as entregas já marcadas nele continuam.
 
 ---
 
@@ -341,6 +343,7 @@ a cada build.
 | 055–057 | Caixas por NF, dispensas do pacote, itens do estoque cadastrados à mão |
 | 058 | Ajustes manuais da lista de NF que subsidiam PANT |
 | 059 | Reserva de vaga de entrega para um fornecedor |
+| 060 | Bloqueio de um horário de entrega numa data |
 
 A primeira linha de cada arquivo `.sql` explica o motivo da mudança.
 

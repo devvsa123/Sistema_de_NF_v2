@@ -6,7 +6,7 @@ import { agenda, fornecedoresParaReserva, podeAnalisarAgendamento, type Agendame
 import { cnpj as fmtCnpj } from "@/lib/format";
 import { Cabecalho, Voltar } from "@/components/ui";
 import { FormAcao } from "@/components/FormAcao";
-import { acaoBloquearDia, acaoCancelarReserva, acaoDesbloquearDia, acaoReservarVaga } from "@/app/acoes/agendamento";
+import { acaoBloquearDia, acaoBloquearHorario, acaoCancelarReserva, acaoDesbloquearDia, acaoDesbloquearHorario, acaoReservarVaga } from "@/app/acoes/agendamento";
 
 export const metadata = { title: "Calendário de entregas" };
 
@@ -45,13 +45,15 @@ function PainelDia({ d, entregas, mes, hoje, fornecedores }: {
             const lista = entregas.filter((e) => e.janela_id === j.id);
             const res = pendentes.filter((r) => r.janela_id === j.id);
             return (
-              <div key={j.id} className="rounded-lg border border-slate-200 p-3">
+              <div key={j.id} className={`rounded-lg border p-3 ${j.bloqueio ? "border-red-200 bg-red-50/50" : "border-slate-200"}`}>
                 <p className="flex items-center justify-between text-sm font-semibold text-slate-800">
                   <span>{periodo(j.inicio)} · {j.inicio}–{j.fim}</span>
-                  <span className={`text-xs ${j.ocupadas >= j.capacidade ? "text-red-700" : "text-slate-500"}`}>{j.ocupadas}/{j.capacidade} fornecedor(es)</span>
+                  {j.bloqueio ? <span className="text-xs text-red-700">Horário bloqueado</span>
+                    : <span className={`text-xs ${j.ocupadas >= j.capacidade ? "text-red-700" : "text-slate-500"}`}>{j.ocupadas}/{j.capacidade} fornecedor(es)</span>}
                 </p>
+                {j.bloqueio && <p className="mt-1 text-xs text-red-700">Motivo: {j.bloqueio}. Ninguém novo agenda neste horário.</p>}
                 <ul className="mt-2 space-y-1">
-                  {lista.length === 0 && res.length === 0 && <li className="text-xs text-slate-400">Vaga livre.</li>}
+                  {!j.bloqueio && lista.length === 0 && res.length === 0 && <li className="text-xs text-slate-400">Vaga livre.</li>}
                   {lista.map((e) => (
                     <li key={e.id}><Link href={`/agendamentos/${e.id}`} className={`block truncate rounded px-2 py-1 text-xs ${COR[e.status] ?? "bg-slate-100"}`}>{e.empresa_nome} · NF {e.numero_nf}</Link></li>
                   ))}
@@ -69,6 +71,19 @@ function PainelDia({ d, entregas, mes, hoje, fornecedores }: {
                     </li>
                   ))}
                 </ul>
+                {!passado && !d.bloqueio && (j.bloqueio ? (
+                  <FormAcao acao={acaoDesbloquearHorario} botao="Desbloquear este horário" className="mt-2 space-y-1" classeBotao="text-xs font-semibold text-marinha underline cursor-pointer">
+                    <input type="hidden" name="data" value={d.data} /><input type="hidden" name="janela" value={j.id} />
+                  </FormAcao>
+                ) : (
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-xs font-semibold text-red-700 underline">Bloquear só este horário</summary>
+                    <FormAcao acao={acaoBloquearHorario} botao="Bloquear horário" className="mt-1 flex flex-wrap items-end gap-2 [&>p]:basis-full" classeBotao="botao-perigo h-9 text-sm">
+                      <input type="hidden" name="data" value={d.data} /><input type="hidden" name="janela" value={j.id} />
+                      <input name="motivo" required maxLength={200} className="campo h-9 min-w-0 flex-1 text-sm" placeholder="Motivo (ex.: expediente reduzido)" />
+                    </FormAcao>
+                  </details>
+                ))}
               </div>
             );
           })}
@@ -78,7 +93,7 @@ function PainelDia({ d, entregas, mes, hoje, fornecedores }: {
       {!passado && (
         <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
           {/* reservar vaga */}
-          {d.janelas.length > 0 && !d.bloqueio && (
+          {d.janelas.some((j) => !j.bloqueio) && !d.bloqueio && (
             <FormAcao acao={acaoReservarVaga} botao="Reservar vaga" className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/40 p-3" classeBotao="botao h-10">
               <h3 className="text-sm font-semibold text-slate-900">Reservar vaga para um fornecedor</h3>
               <p className="text-xs text-slate-600">Para entrega já combinada (ex.: por e-mail): a vaga fica marcada e o fornecedor só completa os dados da NF, escolhendo este horário. Para o fornecedor, a reserva aparece só como “do Depósito”: ele não vê quem reservou nem a observação.</p>
@@ -91,8 +106,8 @@ function PainelDia({ d, entregas, mes, hoje, fornecedores }: {
               </datalist>
               <div className="grid gap-2 sm:grid-cols-2">
                 <label className="block"><span className="rotulo">Horário *</span>
-                  <select name="janela" required className="campo" defaultValue={d.janelas.find((j) => j.livres > 0)?.id ?? d.janelas[0].id}>
-                    {d.janelas.map((j) => <option key={j.id} value={j.id}>{periodo(j.inicio)} · {j.inicio}–{j.fim} ({j.ocupadas}/{j.capacidade}{j.livres > 0 ? "" : " · lotado"})</option>)}
+                  <select name="janela" required className="campo" defaultValue={d.janelas.find((j) => j.livres > 0)?.id ?? d.janelas.find((j) => !j.bloqueio)?.id}>
+                    {d.janelas.filter((j) => !j.bloqueio).map((j) => <option key={j.id} value={j.id}>{periodo(j.inicio)} · {j.inicio}–{j.fim} ({j.ocupadas}/{j.capacidade}{j.livres > 0 ? "" : " · lotado"})</option>)}
                   </select>
                 </label>
                 <label className="block"><span className="rotulo">Nome <span className="font-normal normal-case text-slate-500">(só se o CNPJ não está na lista)</span></span>
@@ -171,7 +186,8 @@ export default async function Calendario({ searchParams }: PageProps<"/agendamen
           {dias.map((d) => {
             const lista = entregas.filter((e) => e.dia === d.data);
             const reservas = d.reservas.filter((r) => !r.usada);
-            const cap = d.janelas.reduce((s, j) => s + j.capacidade, 0);
+            const cap = d.janelas.filter((j) => !j.bloqueio).reduce((s, j) => s + j.capacidade, 0);
+            const horariosBloq = d.janelas.filter((j) => j.bloqueio);
             const ocup = d.janelas.reduce((s, j) => s + j.ocupadas, 0);
             const classe = `block min-h-28 rounded-lg border p-1.5 ${d.data === escolhido ? "border-marinha ring-2 ring-marinha/40" : d.data === hoje ? "border-marinha ring-2 ring-marinha/20" : "border-slate-200"} ${d.bloqueio || !cap ? "bg-slate-50" : "bg-white"}`;
             const conteudo = (
@@ -181,6 +197,7 @@ export default async function Calendario({ searchParams }: PageProps<"/agendamen
                   {d.bloqueio ? <span className="truncate text-[10px] font-semibold text-red-700" title={d.bloqueio}>{d.bloqueio}</span>
                     : cap ? <span className={`text-[10px] font-semibold ${ocup >= cap ? "text-red-700" : "text-slate-500"}`} title="Fornecedores com entrega (ou vaga reservada) no dia / limite de fornecedores">{ocup}/{cap} forn.</span> : null}
                 </div>
+                {!d.bloqueio && horariosBloq.length > 0 && <p className="mt-0.5 truncate text-[10px] font-semibold text-red-700" title={horariosBloq.map((j) => `${j.inicio}–${j.fim}: ${j.bloqueio}`).join("\n")}>Sem {horariosBloq.map((j) => periodo(j.inicio).toLowerCase()).join(" e ")}</p>}
                 {d.exclusivoDe && <p className="mt-0.5 truncate text-[10px] font-semibold text-violet-800" title={`Dia exclusivo de ${d.exclusivoDe}`}>Exclusivo · {d.exclusivoDe}</p>}
                 <ul className="mt-1 space-y-0.5">
                   {lista.map((e) => {
