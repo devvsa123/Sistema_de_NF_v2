@@ -160,7 +160,7 @@ export async function ultrapassadas() {
     join etapas e on e.id = a.etapa_id
     join p o on o.etapa_id = a.etapa_id and o.nota_id <> a.nota_id and o.entrada > a.entrada + a.t and o.saida is not null
       and not exists (select 1 from notas_nf sm where sm.id = o.nota_id and sm.sob_medida)
-    group by n.id, a.etapa_id, e.nome, e.ordem, a.entrada
+    group by n.id, n.numero, n.emit_nome, a.etapa_id, e.nome, e.ordem, a.entrada
     order by vezes desc, a.entrada`;
 }
 
@@ -197,7 +197,7 @@ export async function retrabalho(dias: number) {
       from notas_nf n left join etapas e on e.id = n.etapa_id
       join eventos_nf ev on ev.nota_id = n.id and ev.movimento
       where n.id in (select nota_id from eventos_nf where tipo in ('retorno','reprovacao') and criado_em >= ${desdeDias(dias)})
-      group by n.id, e.nome
+      group by n.id, n.numero, n.emit_nome, n.status, e.nome
       having count(*) filter (where ev.tipo in ('retorno','reprovacao')) >= 2
       order by count(*) filter (where ev.tipo in ('retorno','reprovacao')) desc, n.id desc
       limit 30`,
@@ -255,6 +255,8 @@ export async function previsoes(etapas: Etapa[]) {
 export type NFAlerta = { id: number; numero: string; emit_nome: string; detalhe: string };
 export type Alerta = { chave: string; nivel: "critico" | "atencao" | "info"; titulo: string; descricao: string; notas: NFAlerta[] };
 
+// Atenção: notas_nf é uma view; nela o Postgres não deduz as colunas a partir de "group by n.id",
+// então toda coluna de n usada no select precisa estar no group by.
 export async function alertas(prazoReprov: number, etapas: Etapa[]): Promise<Alerta[]> {
   const nomeEtapa = new Map(etapas.map((e) => [e.id, e.nome]));
   const [dobro, reprov, armazenar, idas, ultra, bal14, prev] = await Promise.all([
@@ -273,7 +275,7 @@ export async function alertas(prazoReprov: number, etapas: Etapa[]): Promise<Ale
     sql<(NFAlerta & { voltas: number; etapa: string | null })[]>`
       select n.id, n.numero, n.emit_nome, e.nome as etapa, count(*)::int as voltas, '' as detalhe
       from notas_nf n left join etapas e on e.id = n.etapa_id join eventos_nf ev on ev.nota_id = n.id and ev.tipo in ('retorno','reprovacao')
-      where n.status in ('em_tramite','reprovada') group by n.id, e.nome having count(*) >= 2 order by voltas desc`,
+      where n.status in ('em_tramite','reprovada') group by n.id, n.numero, n.emit_nome, e.nome having count(*) >= 2 order by voltas desc`,
     ultrapassadas(),
     balanco(14),
     previsoes(etapas),
