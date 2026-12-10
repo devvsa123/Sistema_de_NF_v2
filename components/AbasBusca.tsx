@@ -16,8 +16,8 @@ export function Abas({ itens, atual }: { itens: readonly (readonly [string, stri
 }
 
 /** Alterna entre a busca de notas e a busca de itens (as abas de itens são só dos usuários do Depósito). */
-export function AbasBusca({ atual, interno = true }: { atual: "notas" | "itens" | "entrando" | "agendadas"; interno?: boolean }) {
+export function AbasBusca({ atual, interno = true }: { atual: "notas" | "itens" | "entrando"; interno?: boolean }) {
   if (!interno) return null;
-  const itens: [string, string, string][] = [["notas", "/notas", "Notas fiscais"], ["itens", "/notas/itens", "Itens das notas"], ["entrando", "/notas/entrando", "Itens entrando"], ["agendadas", "/notas/agendadas", "NF agendadas"]];
+  const itens: [string, string, string][] = [["notas", "/notas", "Notas fiscais"], ["itens", "/notas/itens", "Itens das notas"], ["entrando", "/notas/entrando", "Itens entrando"]];
   return <Abas atual={atual} itens={itens} />;
 }

@@ -2,15 +2,15 @@ import Link from "next/link";
 import { assinaturasSobMedida, etapaDoCampo, pendenciasAteAgora, podeEscolherModalidade, type PendenciaFila } from "@/lib/documentos";
 import { SobMedidaAssinaturas } from "@/components/SobMedidaAssinaturas";
 import { PrioridadesFila } from "@/components/Prioridades";
-import { ChegadasAgendadas } from "@/components/ChegadasAgendadas";
-import { chegadasDoDia, podeReceberAgendamento } from "@/lib/agendamento";
+import { ChegadasAgendadas, type Chegada } from "@/components/ChegadasAgendadas";
+import { entregasAgendadas, podeReceberAgendamento } from "@/lib/agendamento";
 import { prioridadesAbertas } from "@/lib/prioridades";
 import { etapaPreRecebimento } from "@/lib/recebimento";
 import { redirect } from "next/navigation";
 import { exigirUsuario } from "@/lib/auth";
 import { etapasAtivas, etapasDoUsuario, podeArmazenar, podeEditarIdPa, podeTratarReprovadas, prazoReprovada, vizinhos } from "@/lib/fluxo";
 import { categoriaValida, contagemFilas, fila } from "@/lib/notas";
-import { dias, farol, moeda, data } from "@/lib/format";
+import { dias, farol, moeda, data, numero as fmtNumero } from "@/lib/format";
 import { podeEmitirLaudo } from "@/lib/laudo";
 import { FilaTabela, type BotaoFila, type LinhaFila } from "@/components/FilaTabela";
 import { caixasDasNotas, type CaixasNF } from "@/lib/caixas";
@@ -27,7 +27,12 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
   const [etapas, contagem, contagemOutra, prazoReprov] = await Promise.all([etapasAtivas(), contagemFilas(categoria), contagemFilas(mapa ? "nf" : "mapa"), prazoReprovada()]);
   const q = (aba: string) => `/?${mapa ? "cat=mapa&" : ""}aba=${aba}`;
   const perito = podeEmitirLaudo(u, etapas);
+  // etapa "Agendadas" (antes do Pré Recebimento): NF com entrega confirmada; na chegada, o Recebimento confirma e a NF entra no trâmite
+  const recebeAgendadas = !mapa && (await podeReceberAgendamento(u));
+  const agendadas = recebeAgendadas ? await entregasAgendadas() : [];
+  if (recebeAgendadas) contagem.agendadas = agendadas.length;
   const abas = [
+    ...(recebeAgendadas ? [{ chave: "agendadas", nome: "Agendadas" }] : []),
     ...etapasDoUsuario(u, etapas).map((e) => ({ chave: `e${e.id}`, nome: e.nome })),
     ...(podeTratarReprovadas(u) ? [{ chave: "reprovadas", nome: "Reprovadas" }] : []),
     ...(podeArmazenar(u, etapas) ? [{ chave: "armazenar", nome: "Para armazenar" }] : []),
@@ -36,9 +41,11 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
     return <Vazio>Seu usuário ainda não está associado a nenhuma etapa do caminho. Procure o administrador do sistema.</Vazio>;
 
   const pedida = String(sp.aba ?? "");
-  const aba = abas.find((a) => a.chave === pedida) ?? abas[0];
+  // sem aba pedida, abre na primeira etapa do trâmite (a de Agendadas só quando é a única)
+  const aba = abas.find((a) => a.chave === pedida) ?? abas.find((a) => a.chave !== "agendadas") ?? abas[0];
+  const naAgendadas = aba.chave === "agendadas";
   const etapa = aba.chave.startsWith("e") ? etapas.find((e) => `e${e.id}` === aba.chave)! : null;
-  const notas = await fila(etapa ? { etapa: etapa.id } : (aba.chave as "reprovadas" | "armazenar"), categoria);
+  const notas = naAgendadas ? [] : await fila(etapa ? { etapa: etapa.id } : (aba.chave as "reprovadas" | "armazenar"), categoria);
   const totalOutra = abas.reduce((s, a) => s + (contagemOutra[a.chave] ?? 0), 0);
   // NF sob medida: o certificado passa de setor em setor; quem está na vez vê a NF no topo, e o Controle acompanha todas
   const sobMedida = !mapa ? await assinaturasSobMedida() : [];
@@ -58,17 +65,27 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
   for (const p of prioridades) if (!p.aguardando) prioPorEtapa.set(`e${p.etapa_id}`, (prioPorEtapa.get(`e${p.etapa_id}`) ?? 0) + 1);
   const prioPorNota = new Map<number, string[]>();
   for (const p of prioridades) prioPorNota.set(p.nota_id, [...(prioPorNota.get(p.nota_id) ?? []), `${p.rotulo} — ${p.etapa}`]);
-  // Pré-Recebimento: entregas agendadas e confirmadas para hoje (a NF entra no trâmite na chegada)
-  const pre = etapaPreRecebimento(etapas);
+  // etapa Agendadas: caixas pelo padrão do estoque / volumes da NF; sem isso, pelas etiquetas de caixa ou pelo que o fornecedor informou
   const hojeSP = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
-  const recebeAgendadas = !mapa && !!etapa && !!pre && etapa.id === pre.id && (await podeReceberAgendamento(u));
-  const chegadas = recebeAgendadas
-    ? (await chegadasDoDia()).map((c) => {
-        const dia = c.data ?? hojeSP;
-        return { id: c.id, codigo: c.codigo, empresa: c.empresa_nome, numero: c.numero_nf, oc: c.oc ?? "", volumes: c.volumes,
-          quando: `${dia === hojeSP ? "hoje" : dia.split("-").reverse().join("/")}, ${c.inicio}–${c.fim}`, atrasada: dia < hojeSP };
-      })
-    : [];
+  const caixasAg = naAgendadas ? await caixasDasNotas(agendadas.map((a) => a.nota_id).filter((x): x is number => !!x)) : new Map<number, CaixasNF>();
+  const qtdTxt = (v: number) => fmtNumero(v, Number.isInteger(v) ? 0 : 2);
+  const chegadas: Chegada[] = naAgendadas ? agendadas.map((a) => {
+    const c = a.nota_id ? caixasAg.get(a.nota_id) : undefined;
+    const itens = a.itens ?? [];
+    const qtdTotal = itens.reduce((s, i) => s + (Number(i.qtd) || 0), 0);
+    return {
+      id: a.id, codigo: a.codigo, notaId: a.nota_id, empresa: a.emit_nome ?? a.empresa_nome,
+      cnpj: a.empresa_cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5"),
+      numero: a.numero_nf, serie: a.serie ?? "", emissao: a.data_emissao ?? "", oc: a.oc ?? "", valor: a.valor ? Number(a.valor) : null,
+      dia: a.data!, horario: `${a.inicio}–${a.fim}`, primeiraEntrega: a.primeira_entrega,
+      caixas: c ? { n: c.n, parcial: c.parcial, fonte: c.detalhe }
+        : a.caixas_etiqueta ? { n: a.caixas_etiqueta, parcial: false, fonte: "Pelas etiquetas de caixa (GS1) enviadas no agendamento" }
+        : a.volumes ? { n: a.volumes, parcial: false, fonte: "Volumes informados pelo fornecedor no agendamento" } : null,
+      volumesFornecedor: a.volumes, caixasEtiqueta: a.caixas_etiqueta, etiquetas: a.etiquetas_verificadas,
+      itens: itens.map((i) => ({ qtd: qtdTxt(Number(i.qtd) || 0), un: i.un, descricao: i.descricao })),
+      resumoItens: `${itens.length} item(ns) · ${qtdTxt(qtdTotal)} ${new Set(itens.map((i) => i.un)).size === 1 ? itens[0].un : "un."}`,
+    };
+  }) : [];
   const ehControle = !!etapa && /controle/i.test(`${etapa.nome} ${etapa.setor}`);
   const prazo = etapa ? etapa.prazo_dias : aba.chave === "reprovadas" ? prazoReprov : null;
 
@@ -137,6 +154,22 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
         ))}
       </div>
 
+      {naAgendadas ? (() => {
+        const deHoje = chegadas.filter((c) => c.dia === hojeSP), atras = chegadas.filter((c) => c.dia < hojeSP);
+        const cx = (ls: Chegada[]) => { const n = ls.reduce((s, c) => s + (c.caixas?.n ?? 0), 0); return n ? `${fmtNumero(n)}${ls.some((c) => !c.caixas || c.caixas.parcial) ? "+" : ""} caixa(s)` : "caixas: ?"; };
+        return (
+          <>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Indicador titulo="NF agendadas" valor={chegadas.length} detalhe={cx(chegadas)} />
+              <Indicador titulo="Chegam hoje" valor={deHoje.length} detalhe={cx(deHoje)} cor={deHoje.length ? "text-emerald-700" : undefined} />
+              <Indicador titulo="Valor total" valor={moeda(chegadas.reduce((s, c) => s + (c.valor ?? 0), 0))} />
+              <Indicador titulo="Data já passou e não chegaram" valor={atras.length} cor={atras.length ? "text-red-600" : "text-emerald-600"} />
+            </div>
+            <p className="text-sm text-slate-600">NF com a entrega confirmada pelo Depósito, separadas pelo dia em que chegam. Quando o fornecedor chegar, marque a NF e clique em <strong>Confirmar recebimento</strong>: ela entra no Pré Recebimento, com a NF, o laudo e as etiquetas nos documentos.</p>
+            {chegadas.length ? <ChegadasAgendadas itens={chegadas} hoje={hojeSP} /> : <Vazio>Nenhuma entrega agendada e confirmada no momento.</Vazio>}
+          </>
+        );
+      })() : (<>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Indicador titulo={mapa ? "Mapas na fila" : "Notas na fila"} valor={notas.length} />
         {!mapa && <Indicador titulo="Valor total" valor={moeda(valorTotal)} />}
@@ -150,8 +183,6 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
           </>
         )}
       </div>
-
-      {recebeAgendadas && <ChegadasAgendadas itens={chegadas} />}
 
       {etapa && <PrioridadesFila itens={prioridades.filter((p) => p.etapa_id === etapa.id && !p.aguardando)} />}
 
@@ -168,6 +199,7 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
           reclassificar={u.papel === "admin" ? (mapa ? "nf" : "mapa") : undefined} mapas={mapa}
           minutaTav={!mapa && !!etapa && etapa.id === etapaPreRecebimento(etapas)?.id && (u.papel === "admin" || (u.papel === "interno" && u.etapas.includes(etapa.id)))} volta={q(aba.chave)} />
       )}
+      </>)}
     </div>
   );
 }

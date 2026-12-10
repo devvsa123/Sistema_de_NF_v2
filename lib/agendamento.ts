@@ -296,15 +296,9 @@ export async function contarPendentes() {
   return { analisar: r.analisar as number, chegadas: r.chegadas as number, responder: r.responder as number };
 }
 
-/** Entregas confirmadas para hoje (e atrasadas): o Pré-Recebimento confirma a chegada. */
-export async function chegadasDoDia() {
-  return sql<Agendamento[]>`select ${COLS} from agendamentos a
-    where a.status = 'confirmado' and a.data <= (now() at time zone 'America/Sao_Paulo')::date order by a.data, a.inicio, a.id`;
-}
-
-/** NF agendadas (entregas confirmadas) para o Recebimento: a partir de uma data (e as atrasadas), por dia de entrega. */
+/** Etapa "Agendadas" da Minha fila: entregas confirmadas que ainda não chegaram, por dia de entrega (as atrasadas primeiro). */
 export type EntregaAgendada = Agendamento & { caixas_etiqueta: number | null; etiquetas_verificadas: boolean | null; emit_nome: string | null };
-export async function entregasAgendadas(f: { de: string; ate: string; atrasadas: boolean }) {
+export async function entregasAgendadas() {
   return sql<EntregaAgendada[]>`select ${COLS},
       (select (select count(*) from jsonb_array_elements(x.verificacao->'etiquetas') e where e->>'tipo' = 'logistica')::int
          from agendamento_arquivos x where x.agendamento_id = a.id and x.tipo = 'etiquetas' and x.substituido_em is null and x.verificacao is not null limit 1) as caixas_etiqueta,
@@ -312,7 +306,6 @@ export async function entregasAgendadas(f: { de: string; ate: string; atrasadas:
       n.emit_nome
     from agendamentos a left join notas n on n.id = a.nota_id
     where a.status = 'confirmado' and a.data is not null
-      and ((a.data between ${f.de}::date and ${f.ate}::date) or (${f.atrasadas} and a.data < (now() at time zone 'America/Sao_Paulo')::date))
     order by a.data, a.inicio, a.empresa_nome, a.id`;
 }
 
