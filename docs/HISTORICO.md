@@ -314,6 +314,10 @@ Um caso que vale conhecer antes de replicar:
   para ele no sino e já vem marcada na escolha do horário; pode deixar o **dia exclusivo** do fornecedor.
 - **Bloqueio de um horário numa data** (060): no mesmo painel do dia, o Depósito bloqueia só a manhã ou só a tarde
   (ex.: sexta sem a tarde). O fornecedor deixa de ver o horário; as entregas já marcadas nele continuam.
+- **Verificador das etiquetas GS1** (061): no envio do PDF de etiquetas, o navegador lê os códigos GS1 DataMatrix e GS1-128
+  (ZXing em WebAssembly, servido em `/zxing`) e o servidor confere as regras da MAR 71000/522N (Tabelas 6 e 7), a OC, o GTIN e o
+  lote do XML e o SSCC já usado em outras entregas (`lib/gs1.ts`). Fora do padrão, o PDF não é aceito; o Depósito vê o resultado
+  e pode verificar de novo. O XML passa a guardar o GTIN (cEAN) e o lote/fabricação (rastro) de cada item.
 
 ---
 
@@ -344,6 +348,7 @@ a cada build.
 | 058 | Ajustes manuais da lista de NF que subsidiam PANT |
 | 059 | Reserva de vaga de entrega para um fornecedor |
 | 060 | Bloqueio de um horário de entrega numa data |
+| 061 | Verificação automática das etiquetas GS1 do agendamento |
 
 A primeira linha de cada arquivo `.sql` explica o motivo da mudança.
 

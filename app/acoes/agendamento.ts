@@ -5,10 +5,11 @@ import { redirect } from "next/navigation";
 import { exigirUsuario, type Usuario } from "@/lib/auth";
 import { guardarParte, montarEnvio, TAMANHO_MAX } from "@/lib/documentos";
 import {
-  analisarAgendamento, bloquearDia, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, enviarMensagem, iniciarAgendamento, mensagensDoAgendamento, type MensagemChat,
+  analisarAgendamento, bloquearDia, reverificarEtiquetas, verificarEtiquetasAgendamento, cancelarAgendamento, desbloquearDia, enviarAgendamento, enviarArquivoAgendamento, enviarMensagem, iniciarAgendamento, mensagensDoAgendamento, type MensagemChat,
   marcarNaoCompareceu, registrarChegada, reservarVaga, cancelarReserva, bloquearHorario, desbloquearHorario, definirSemLaudo, salvarConfigAgendamento, salvarJanelas, type TipoArquivo, darCiencia, excluirAgendamento
 } from "@/lib/agendamento";
 import type { Estado } from "@/components/FormAcao";
+import type { ResultadoEtiquetas } from "@/lib/gs1";
 
 const campo = (f: FormData, nome: string) => String(f.get(nome) ?? "").trim();
 const msg = (e: unknown) => (e instanceof Error ? e.message : "Não foi possível concluir.");
@@ -51,10 +52,10 @@ export async function acaoIniciarAgendamento(p: Envio): Promise<{ erro?: string;
   }
 }
 
-export async function acaoArquivoAgendamento(p: Envio & { id: number; tipo: TipoArquivo }): Promise<{ erro?: string }> {
+export async function acaoArquivoAgendamento(p: Envio & { id: number; tipo: TipoArquivo; leituras?: unknown }): Promise<{ erro?: string }> {
   try {
     const u = await usuarioDoAgendamento();
-    await enviarArquivoAgendamento(u, Number(p.id), p.tipo, String(p.nome), await juntar(u, p));
+    await enviarArquivoAgendamento(u, Number(p.id), p.tipo, String(p.nome), await juntar(u, p), p.leituras);
     revalidatePath(`/agendamentos/${p.id}`);
     return {};
   } catch (e) {
@@ -267,4 +268,26 @@ export async function acaoSemLaudo(id: number, semLaudo: boolean): Promise<{ err
   revalidatePath("/agendamentos");
   revalidatePath(`/agendamentos/${id}`);
   return {};
+}
+
+/** Verificador das etiquetas GS1: o navegador lê os códigos do PDF e o servidor confere (antes do envio). */
+export async function acaoVerificarEtiquetas(id: number, leituras: unknown): Promise<{ erro?: string; resultado?: ResultadoEtiquetas }> {
+  try {
+    const u = await usuarioDoAgendamento();
+    return { resultado: await verificarEtiquetasAgendamento(u, Number(id), leituras) };
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+/** O Depósito verifica de novo as etiquetas já enviadas e guarda o resultado. */
+export async function acaoReverificarEtiquetas(id: number, leituras: unknown): Promise<{ erro?: string; resultado?: ResultadoEtiquetas }> {
+  try {
+    const u = await usuarioDoAgendamento();
+    const resultado = await reverificarEtiquetas(u, Number(id), leituras);
+    revalidatePath(`/agendamentos/${id}`);
+    return { resultado };
+  } catch (e) {
+    return { erro: msg(e) };
+  }
 }

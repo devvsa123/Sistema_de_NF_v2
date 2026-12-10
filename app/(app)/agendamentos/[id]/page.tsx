@@ -12,6 +12,8 @@ import { EnviarPdfAgendamento } from "@/components/EnviarPdfAgendamento";
 import { AnaliseAgendamento, ChegadaAgendamento } from "@/components/AgendamentoAcoes";
 import { ChatAgendamento } from "@/components/ChatAgendamento";
 import { SemLaudo } from "@/components/SemLaudo";
+import { ResultadoEtiquetas } from "@/components/ResultadoEtiquetas";
+import { ReverificarEtiquetas } from "@/components/ReverificarEtiquetas";
 import { acaoCancelarAgendamento, acaoEnviarAgendamento, acaoExcluirAgendamento } from "@/app/acoes/agendamento";
 import { cnpj, dataHora, moeda, numero } from "@/lib/format";
 
@@ -73,7 +75,9 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
     })));
     if (atual && !opcoesAnalise.some((o) => o.valor === atual)) opcoesAnalise.unshift({ valor: atual, rotulo: `${diaFmt(a.data ?? "")} · ${a.inicio}–${a.fim} (pedido)` });
   }
-  const docsOk = (a.sem_laudo || !!arquivo("laudo")) && !!arquivo("etiquetas");
+  // etiquetas: no rascunho e nos ajustes só contam as aprovadas pelo verificador automático (as antigas precisam ser reenviadas)
+  const etiquetasOk = !!arquivo("etiquetas") && (!["rascunho", "ajustes"].includes(a.status) || !!arquivo("etiquetas")?.verificacao?.ok);
+  const docsOk = (a.sem_laudo || !!arquivo("laudo")) && etiquetasOk;
   const exigidos = termosExigidos(a.sem_laudo);
   const total = mensagens?.length ?? 0;
 
@@ -175,17 +179,24 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
           {/* 2. laudo e etiquetas */}
           <Passo n={2} feito={docsOk} titulo={a.sem_laudo ? "Etiquetas GS1 (entrega sem laudo laboratorial)" : "Laudo laboratorial e etiquetas GS1"}>
             <p className="text-xs text-slate-500">
-              {a.sem_laudo ? "" : `Laudo emitido nos últimos ${cfg.laudoMeses} meses (se o Termo de Referência não exige laudo, marque a opção abaixo do laudo). `}Etiquetas conforme os itens 4 e 5 do Manual de Embalagem e Acondicionamento (MAR 71000/522N): PI, QR Code, GTIN, descrição, quantidade e tamanho.
+              {a.sem_laudo ? "" : `Laudo emitido nos últimos ${cfg.laudoMeses} meses (se o Termo de Referência não exige laudo, marque a opção abaixo do laudo). `}Etiquetas conforme os itens 4 e 5 do Manual de Embalagem e Acondicionamento (MAR 71000/522N), com as etiquetas dos itens e das caixas: ao enviar, a ferramenta lê os códigos GS1 DataMatrix e GS1-128 e só aceita etiquetas de acordo com o manual.
             </p>
             <div className="mt-3 grid gap-3 md:grid-cols-2">
               {(["laudo", "etiquetas"] as const).map((t) => {
                 const f = arquivo(t);
                 const dispensado = t === "laudo" && a.sem_laudo;
                 return (
-                  <div key={t} className={`rounded-lg border p-3 ${f || dispensado ? "border-emerald-200 bg-emerald-50/30" : "border-dashed border-slate-300"}`}>
+                  <div key={t} className={`rounded-lg border p-3 ${t === "etiquetas" ? "md:col-span-2" : ""} ${f || dispensado ? "border-emerald-200 bg-emerald-50/30" : "border-dashed border-slate-300"}`}>
                     <p className="text-sm font-semibold text-slate-800">{t === "laudo" ? "Laudo laboratorial (PDF)" : "Etiquetas GS1 (PDF)"} {(f || dispensado) && <span className="text-emerald-600">✔</span>}</p>
                     <div className="mt-1">{dispensado ? <p className="text-sm text-slate-700">Não exigido para esta entrega <span className="text-xs text-slate-500">(declarado pelo fornecedor)</span></p>
                       : f ? <Arquivo f={f} /> : <p className="text-sm text-slate-500">Ainda não enviado.</p>}</div>
+                    {t === "etiquetas" && f && (
+                      <div className="mt-2 space-y-1">
+                        {f.verificacao ? <ResultadoEtiquetas r={f.verificacao} compacto={fornecedor} />
+                          : <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Enviadas antes do verificador automático{editavel ? ": envie o PDF de novo para a verificação." : "."}</p>}
+                        {analista && !f.excluido_em && <ReverificarEtiquetas agendamentoId={a.id} arquivoId={f.id} rotulo={f.verificacao ? "Verificar de novo" : "Verificar as etiquetas agora"} />}
+                      </div>
+                    )}
                     {editavel && t === "laudo" && <SemLaudo id={a.id} inicial={a.sem_laudo} />}
                     {editavel && !dispensado && (
                       <div className="mt-2 border-t border-slate-100 pt-2">

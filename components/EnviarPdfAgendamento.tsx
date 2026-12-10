@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { acaoArquivoAgendamento, acaoIniciarAgendamento, acaoParteAgendamento } from "@/app/acoes/agendamento";
+import { acaoArquivoAgendamento, acaoIniciarAgendamento, acaoParteAgendamento, acaoVerificarEtiquetas } from "@/app/acoes/agendamento";
+import { ResultadoEtiquetas } from "./ResultadoEtiquetas";
+import type { Leitura, ResultadoEtiquetas as Resultado } from "@/lib/gs1";
 import { mensagemDeErro, PAGINA_DESATUALIZADA } from "@/lib/erro-tela";
 
 const PARTE = 3 * 1024 * 1024;
@@ -17,6 +19,7 @@ export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda, aceitaXml
   const [progresso, setProgresso] = useState("");
   const [erro, setErro] = useState("");
   const [chave, setChave] = useState(0);
+  const [verificacao, setVerificacao] = useState<Resultado | null>(null);
   const router = useRouter();
 
   async function enviar(e: React.FormEvent) {
@@ -27,6 +30,26 @@ export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda, aceitaXml
     const xml = /\.xml$/i.test(arquivo.name) || /xml/.test(arquivo.type);
     if (xml && !aceitaXml) { setErro("Envie um arquivo PDF."); return; }
     if (!xml && !/\.pdf$/i.test(arquivo.name) && arquivo.type !== "application/pdf") { setErro(aceitaXml ? "Envie o XML da NF-e ou o PDF da DANFE." : "Envie um arquivo PDF. Se forem imagens, junte tudo num único PDF."); return; }
+    setVerificacao(null);
+    // etiquetas: o verificador lê os códigos GS1 no navegador; fora do padrão, o PDF não é enviado
+    let leituras: Leitura[] | undefined;
+    if (tipo === "etiquetas" && id) {
+      try {
+        setProgresso("Lendo os códigos das etiquetas…");
+        const { lerCodigosDoPdf } = await import("@/lib/ler-codigos");
+        leituras = await lerCodigosDoPdf(await arquivo.arrayBuffer(), (p, t) => setProgresso(`Lendo os códigos das etiquetas: página ${p} de ${t}…`));
+        setProgresso("Conferindo as etiquetas…");
+        const v = await acaoVerificarEtiquetas(id, leituras);
+        if (v.erro || !v.resultado) throw new Error(v.erro ?? "Não foi possível verificar as etiquetas.");
+        setVerificacao(v.resultado);
+        if (!v.resultado.ok) { setProgresso(""); return; }
+      } catch (er) {
+        setProgresso("");
+        setErro(er instanceof Error && er.message ? er.message : "Não foi possível ler o PDF das etiquetas. Confira se o arquivo abre normalmente e tente de novo.");
+        console.error("Verificação das etiquetas falhou:", er);
+        return;
+      }
+    }
     const envio = crypto.randomUUID();
     const total = Math.max(1, Math.ceil(arquivo.size / PARTE));
     try {
@@ -45,9 +68,9 @@ export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda, aceitaXml
         router.push(`/agendamentos/${r.id}`);
         return;
       }
-      const r = await acaoArquivoAgendamento({ ...base, id, tipo });
+      const r = await acaoArquivoAgendamento({ ...base, id, tipo, leituras });
       if (r.erro) throw new Error(r.erro);
-      setArquivo(null); setChave((c) => c + 1);
+      setArquivo(null); setChave((c) => c + 1); setVerificacao(null);
       router.refresh();
     } catch (er) {
       setErro(mensagemDeErro(er));
@@ -61,13 +84,14 @@ export function EnviarPdfAgendamento({ id, tipo, rotulo, botao, ajuda, aceitaXml
     <form onSubmit={enviar} className="space-y-2">
       <label className="block">
         <span className="rotulo">{rotulo}</span>
-        <input key={chave} type="file" accept={aceitaXml ? ".xml,.pdf,application/pdf,text/xml,application/xml" : ".pdf,application/pdf"} required disabled={!!progresso} className="campo pt-1.5" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
+        <input key={chave} type="file" accept={aceitaXml ? ".xml,.pdf,application/pdf,text/xml,application/xml" : ".pdf,application/pdf"} required disabled={!!progresso} className="campo pt-1.5" onChange={(e) => { setArquivo(e.target.files?.[0] ?? null); setVerificacao(null); setErro(""); }} />
       </label>
       {ajuda && <p className="text-xs text-slate-500">{ajuda}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <button className="botao h-9 text-sm" disabled={!arquivo || !!progresso}>{progresso ? "Aguarde…" : botao}</button>
         {progresso && <span className="text-xs text-slate-600">{progresso}</span>}
       </div>
+      {verificacao && !verificacao.ok && <ResultadoEtiquetas r={verificacao} />}
       {erro && (
         <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
           {erro}

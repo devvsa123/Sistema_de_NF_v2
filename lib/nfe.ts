@@ -15,6 +15,9 @@ export type ItemNF = {
   vTotal: number;
   pedido?: string;
   infAd?: string;
+  gtin?: string; // cEAN / cEANTrib (código de barras GS1 do item), quando a NF traz
+  gtinTrib?: string;
+  lotes?: { lote: string; fab?: string; qtd?: number }[]; // rastreabilidade (grupo rastro): lote e data de fabricação
 };
 
 export type DadosNF = {
@@ -117,6 +120,9 @@ export function lerNFe(xml: string): NFLida {
       vTotal: num(p.vProd),
       pedido: txt(p.xPed) || undefined,
       infAd: txt(d.infAdProd) || undefined,
+      gtin: /^\d{8,14}$/.test(txt(p.cEAN)) ? txt(p.cEAN) : undefined,
+      gtinTrib: /^\d{8,14}$/.test(txt(p.cEANTrib)) ? txt(p.cEANTrib) : undefined,
+      lotes: lista(p.rastro).map((r) => { const x = no(r); return { lote: txt(x.nLote), fab: txt(x.dFab) || undefined, qtd: num(x.qLote) || undefined }; }).filter((r) => r.lote),
     };
   });
 
