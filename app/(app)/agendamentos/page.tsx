@@ -31,6 +31,7 @@ export default async function Agendamentos({ searchParams }: PageProps<"/agendam
         : "Pedidos de entrega dos fornecedores. Confira a NF, o laudo e as etiquetas antes da entrega, confirme a data ou peça ajustes. No dia, o Pré-Recebimento confirma a chegada e a NF entra no trâmite."}>
         <div className="flex flex-wrap gap-2">
           {!fornecedor && <Link href="/agendamentos/calendario" className="botao-sec">Calendário</Link>}
+          {!fornecedor && <Link href="/notas/agendadas" className="botao-sec">NF agendadas por dia</Link>}
           {u.papel === "admin" && <Link href="/admin/agendamento" className="botao-sec">Horários e regras</Link>}
           {fornecedor && <Link href="/agendamentos/novo" className="botao">+ Novo agendamento</Link>}
         </div>

@@ -408,6 +408,18 @@ export default async function Manual() {
       </>,
     },
     {
+      id: "agendadas", titulo: "NF agendadas", para: ["admin", "interno", "consulta"], conteudo: <>
+        <p>A página <Ir href="/notas/agendadas">NF agendadas</Ir> (no menu, e como aba em Notas fiscais) mostra as entregas <B>confirmadas</B> pelo Depósito, separadas pelo <B>dia em que chegam</B>, para o Recebimento se preparar.</p>
+        <Lista>
+          <li>No topo: quantas NF e caixas chegam <B>hoje</B>, nos <B>próximos 7 dias</B> e no período, e quantas já passaram da data sem chegar. Logo abaixo, um atalho por dia (NF e caixas de cada dia): clique para ir ao dia.</li>
+          <li>Cada dia é um quadro (o de hoje em verde; as atrasadas em vermelho, no alto) com o total de NF, caixas e valor, e uma linha por NF: <B>horário</B>, fornecedor e CNPJ, número, série e emissão da NF, OC (e se é a 1ª entrega), <B>itens</B> (clique para ver a lista com as quantidades), valor, <B>caixas</B> e a situação da verificação das etiquetas.</li>
+          <li><B>Caixas</B>: pelo padrão do estoque (CXP de cada item) ou pelos volumes da NF; sem isso, pelas etiquetas de caixa enviadas ou pelo que o fornecedor informou. “+” indica que parte dos itens não tem caixa-padrão (o total real é maior). Passe o mouse sobre o número para ver de onde veio; quando o fornecedor ou as etiquetas indicam outro número, ele aparece embaixo.</li>
+          <li>Escolha a data inicial e o período (7 a 90 dias), busque por fornecedor, CNPJ, NF, OC ou código, e use <B>Imprimir / PDF</B> para levar a programação ao recebimento.</li>
+          <li>A chegada continua sendo confirmada na <B>Minha fila</B> do Pré Recebimento (quadro Entregas agendadas para hoje): aí a NF sai daqui e entra no trâmite.</li>
+        </Lista>
+      </>,
+    },
+    {
       id: "detalhe", titulo: "Página da NF", para: TODOS, conteudo: <>
         <Lista>
           {u.papel !== "empresa" && <li><B>Falta e entrega da falta</B>: a NF recebida a menor fica marcada como <B>NF Parcial</B>, e a página dela lista o que faltou (pelo último Check-list). Quando o fornecedor entregar a falta, quem cadastra NF clica em <B>Registrar entrega da falta</B> na NF original, em vez de cadastrar a NF de novo: começa um novo trâmite no Pré Recebimento, com a etiqueta <B>Complemento de falta</B>, ligado à NF original, só com os itens e as quantidades que faltavam (o TAV e o Check-list conferem essas quantidades) e com o valor da falta, para não contar a NF duas vezes. Se a NF original tem XML, a DANFE em PDF é gerada e anexada sozinha. O sistema não deixa cadastrar a mesma NF (mesmo número e empresa) duas vezes e indica esse caminho. Registros duplicados antigos podem ser ligados à NF original pelo administrador geral, na página da NF.</li>}

@@ -22,6 +22,7 @@ export default async function LayoutApp({ children }: LayoutProps<"/">) {
         { href: "/notas", rotulo: u.papel === "empresa" ? "Minhas notas" : "Notas fiscais", icone: "notas" },
         ...(podeCadastrar(u) ? [{ href: "/notas/nova", rotulo: "Cadastrar NF", icone: "novo" }] : []),
         { href: "/agendamentos", rotulo: u.papel === "empresa" ? "Agendar entrega" : "Agendamentos", icone: "calendario" },
+        ...(u.papel !== "empresa" ? [{ href: "/notas/agendadas", rotulo: "NF agendadas", icone: "calendario" }] : []),
         ...(atende ? [{ href: "/agendamentos/atendimento", rotulo: "Atendimento", icone: "mensagem", contador: aResponder }] : []),
         ...(u.papel === "empresa" ? [{ href: "/agendamentos/atendimento", rotulo: "Conversas com o Depósito", icone: "mensagem", contador: aResponder }] : []),
       ],
