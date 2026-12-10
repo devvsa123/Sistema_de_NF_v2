@@ -27,7 +27,7 @@ export default async function AdminAgendamento() {
       <div className="cartao p-5">
         <FormAcao acao={acaoSalvarCalendario} botao="Salvar" className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block"><span className="rotulo">Antecedência mínima (dias)</span><input name="antecedencia" type="number" min={0} max={60} defaultValue={cfg.antecedencia} className="campo" /></label>
+            <label className="block"><span className="rotulo">Antecedência mínima (dias úteis)</span><input name="antecedencia" type="number" min={0} max={60} defaultValue={cfg.antecedencia} className="campo" /></label>
             <label className="block"><span className="rotulo">Agendar até quantos dias à frente</span><input name="horizonte" type="number" min={1} max={365} defaultValue={cfg.horizonte} className="campo" /></label>
             <label className="block"><span className="rotulo">Validade do laudo laboratorial (meses)</span><input name="laudo_meses" type="number" min={1} max={36} defaultValue={cfg.laudoMeses} className="campo" /></label>
           </div>

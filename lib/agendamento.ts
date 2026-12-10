@@ -128,6 +128,20 @@ export type DiaAgenda = {
 const hojeSP = async () => (await sql`select to_char((now() at time zone 'America/Sao_Paulo')::date, 'YYYY-MM-DD') as d`)[0].d as string;
 const somaDias = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
+/**
+ * Primeiro dia que o fornecedor pode escolher: a antecedência conta em DIAS ÚTEIS inteiros entre hoje e a entrega
+ * (sem sábado, domingo e os dias bloqueados no agendamento, como feriados), para o Depósito conferir e o fornecedor corrigir.
+ * Ex.: 2 dias úteis, pedido na quinta: sexta e segunda ficam para a conferência; a entrega pode ser a partir de terça.
+ */
+export async function primeiroDiaAgendavel(hoje: string, antecedencia: number) {
+  const bloq = new Set((await sql<{ d: string }[]>`select to_char(data, 'YYYY-MM-DD') as d from agendamento_bloqueios where data > ${hoje}::date and data <= ${hoje}::date + 60`).map((r) => r.d));
+  const util = (d: string) => { const w = new Date(`${d}T12:00:00Z`).getUTCDay(); return w !== 0 && w !== 6 && !bloq.has(d); };
+  let d = hoje;
+  for (let uteis = 0; uteis < Math.max(0, antecedencia); ) { d = somaDias(d, 1); if (util(d)) uteis++; }
+  d = somaDias(d, 1); // a entrega é depois dos dias úteis de antecedência
+  return d;
+}
+
 /** Reservas ativas (não canceladas) entre as datas. */
 const reservasEntre = (de: string, ate: string) => sql<Omit<ReservaDia, "usada">[]>`
   select id, to_char(data, 'YYYY-MM-DD') as data, janela_id, empresa_cnpj, empresa_nome, exclusivo, obs, criado_por
@@ -181,7 +195,7 @@ export async function agenda(de: string, ate: string, ignorar?: number, cnpj?: s
 export async function vagasParaFornecedor(cnpj: string, ignorar?: number) {
   const cfg = await configAgendamento();
   const hoje = await hojeSP();
-  const de = somaDias(hoje, Math.max(1, cfg.antecedencia));
+  const de = await primeiroDiaAgendavel(hoje, cfg.antecedencia);
   let ate = somaDias(hoje, cfg.horizonte);
   // a vaga reservada pelo Depósito vale mesmo dentro da antecedência mínima ou além do horizonte
   const minhas = await reservasDoFornecedor(cnpj);
@@ -222,7 +236,8 @@ async function conferirVaga(data: string, janelaId: number, ignorar: number | nu
   if (!interno) {
     if (reserva) { if (data < hoje) throw new Error("A data não pode ser no passado."); }
     else {
-      if (data < somaDias(hoje, Math.max(1, cfg.antecedencia))) throw new Error(`A entrega precisa ser agendada com pelo menos ${cfg.antecedencia} dia(s) de antecedência.`);
+      const primeiro = await primeiroDiaAgendavel(hoje, cfg.antecedencia);
+      if (data < primeiro) throw new Error(`A entrega precisa ser agendada com pelo menos ${cfg.antecedencia} dia(s) útil(eis) de antecedência, para o Depósito conferir os documentos: escolha a partir de ${dataBR(primeiro)}.`);
       if (data > somaDias(hoje, cfg.horizonte)) throw new Error(`Só é possível agendar até ${cfg.horizonte} dias à frente.`);
     }
   } else if (data < hoje) throw new Error("A data não pode ser no passado.");

@@ -227,7 +227,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
                   <label className="block"><span className="rotulo">Quantidade de volumes (caixas)</span><input name="volumes" type="number" min={1} defaultValue={a.volumes ?? ""} className="campo" placeholder="opcional" /></label>
                 </div>
                 <fieldset>
-                  <legend className="rotulo">Escolha o dia e o horário * <span className="font-normal normal-case text-slate-500">(dias com vaga, a partir de {cfg.antecedencia} dia(s); você pode marcar várias NF no mesmo dia e horário)</span></legend>
+                  <legend className="rotulo">Escolha o dia e o horário * <span className="font-normal normal-case text-slate-500">(dias com vaga, com pelo menos {cfg.antecedencia} dia(s) útil(eis) de antecedência para o Depósito conferir os documentos; você pode marcar várias NF no mesmo dia e horário)</span></legend>
                   {a.status === "confirmado" && <p className="mb-2 text-xs text-amber-700">Mudar o horário de uma entrega confirmada volta para a conferência do Depósito.</p>}
                   {vagas.length === 0 ? <p className="text-sm text-red-700">Não há horários livres nos próximos {cfg.horizonte} dias. Fale com o Depósito pela conversa.</p> : (
                     <div className="mt-1 grid max-h-96 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 2xl:grid-cols-3">
