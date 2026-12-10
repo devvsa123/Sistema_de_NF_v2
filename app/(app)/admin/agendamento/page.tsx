@@ -4,7 +4,7 @@ import { Cabecalho } from "@/components/ui";
 import { FormAcao } from "@/components/FormAcao";
 import { acaoBloquearDia, acaoDesbloquearDia, acaoEmailTeste, acaoSalvarCalendario } from "@/app/acoes/agendamento";
 import { emailConfigurado } from "@/lib/email";
-import { ultimosEmails } from "@/lib/avisos-email";
+import { MODELOS_EMAIL, ultimosEmails } from "@/lib/avisos-email";
 import { dataHora } from "@/lib/format";
 
 const SITUACAO_EMAIL: Record<string, [string, string]> = {
@@ -81,7 +81,13 @@ export default async function AdminAgendamento() {
         </p>
         {comEmail && (
           <FormAcao acao={acaoEmailTeste} botao="Enviar e-mail de teste" className="mt-3 flex flex-wrap items-end gap-2" classeBotao="botao h-9 text-sm">
-            <label className="block min-w-64 flex-1"><span className="rotulo">Enviar o modelo para</span><input name="para" type="email" required maxLength={200} className="campo h-9" placeholder="seu e-mail" /></label>
+            <label className="block min-w-64 flex-1"><span className="rotulo">Enviar para</span><input name="para" type="email" required maxLength={200} className="campo h-9" placeholder="seu e-mail" /></label>
+            <label className="block"><span className="rotulo">Modelo</span>
+              <select name="modelo" defaultValue="todos" className="campo h-9">
+                <option value="todos">Todos os modelos ({MODELOS_EMAIL.length} e-mails)</option>
+                {MODELOS_EMAIL.map(([t, r]) => <option key={t} value={t}>{r}</option>)}
+              </select>
+            </label>
           </FormAcao>
         )}
         {emails.length > 0 && (

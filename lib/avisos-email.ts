@@ -156,12 +156,38 @@ export function avisarReserva(cnpj: string, empresa: string, data: string, inici
   }, null));
 }
 
-/** E-mail de teste (Admin): confere a configuração enviando o modelo para um endereço. */
-export async function enviarEmailTeste(para: string) {
+const EXEMPLO: Record<TipoAviso, { situacao: string; motivo?: string }> = {
+  confirmado: { situacao: "Confirmado" },
+  data_alterada: { situacao: "Confirmado", motivo: "Remanejamento da doca de recebimento." },
+  ajustes: { situacao: "Ajustes pedidos", motivo: "O lote das etiquetas das caixas está diferente do lote das etiquetas dos itens." },
+  recusado: { situacao: "Recusado", motivo: "A NF não corresponde à Ordem de Compra informada." },
+  mensagem: { situacao: "Aguardando conferência" },
+  reserva: { situacao: "" },
+  recebido: { situacao: "Recebido" },
+  nao_compareceu: { situacao: "Não compareceu" },
+  cancelado: { situacao: "Cancelado", motivo: "Entrega reagendada a pedido do fornecedor." },
+};
+export const MODELOS_EMAIL: [TipoAviso, string][] = [
+  ["confirmado", "Entrega confirmada"], ["data_alterada", "Data alterada"], ["ajustes", "Ajustes pedidos"], ["recusado", "Agendamento recusado"],
+  ["mensagem", "Nova mensagem do Depósito"], ["reserva", "Vaga reservada"], ["recebido", "Entrega recebida"], ["nao_compareceu", "Não compareceu"], ["cancelado", "Cancelado pelo Depósito"],
+];
+
+/** E-mail de teste (Admin): envia um modelo (ou todos) com dados fictícios, para conferir a configuração e o visual. */
+export async function enviarEmailTeste(para: string, modelo: TipoAviso | "todos" = "todos") {
   if (!emailValido(para)) throw new Error("Informe um e-mail válido.");
-  const m = montarEmail({ tipo: "confirmado", empresa: "EMPRESA DE TESTE LTDA", codigo: "TESTE", nf: "000", oc: "OC0000000", situacao: "Confirmado", quando: "01/01/2027, das 08:00 às 11:00", link: urlFerramenta(), geradoEm: new Date() });
-  await enviarEmail({ para: [para.trim()], ...m, assunto: `[TESTE] ${m.assunto}` });
-  await registrar({ tipo: "teste", cnpj: "", para: [para.trim()], assunto: `[TESTE] ${m.assunto}`, situacao: "enviado" });
+  const tipos = modelo === "todos" ? MODELOS_EMAIL.map(([t]) => t) : MODELOS_EMAIL.some(([t]) => t === modelo) ? [modelo] : [];
+  if (!tipos.length) throw new Error("Escolha o modelo.");
+  for (const tipo of tipos) {
+    const ex = EXEMPLO[tipo];
+    const m = montarEmail({
+      tipo, empresa: "EMPRESA DE TESTE LTDA", codigo: tipo === "reserva" ? undefined : "TESTE01", nf: tipo === "reserva" ? undefined : "000123", oc: tipo === "reserva" ? null : "OC0000000",
+      situacao: ex.situacao, quando: tipo === "recebido" ? "17/12/2026" : "17/12/2026, das 08:00 às 11:00", motivo: ex.motivo ?? null, link: urlFerramenta(), geradoEm: new Date(),
+    });
+    const assunto = `[TESTE] ${m.assunto}`;
+    await enviarEmail({ para: [para.trim()], ...m, assunto });
+    await registrar({ tipo: "teste", cnpj: "", para: [para.trim()], assunto, situacao: "enviado" });
+  }
+  return tipos.length;
 }
 
 export const ultimosEmails = () => sql<{ id: number; tipo: string; para: string; assunto: string; situacao: string; erro: string | null; criado_em: Date }[]>`

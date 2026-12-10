@@ -298,9 +298,9 @@ export async function acaoEmailTeste(_: Estado, f: FormData): Promise<Estado> {
   try {
     const u = await exigirUsuario();
     if (u.papel !== "admin") throw new Error("Só o administrador geral.");
-    await enviarEmailTeste(String(f.get("para") ?? ""));
+    const n = await enviarEmailTeste(String(f.get("para") ?? ""), String(f.get("modelo") ?? "todos") as never);
     revalidatePath("/admin/agendamento");
-    return { ok: "E-mail de teste enviado. Confira a caixa de entrada (e o spam)." };
+    return { ok: `${n === 1 ? "E-mail de teste enviado" : `${n} e-mails de teste enviados`}. Confira a caixa de entrada (e o spam/lixo eletrônico).` };
   } catch (e) {
     return { erro: msg(e) };
   }
