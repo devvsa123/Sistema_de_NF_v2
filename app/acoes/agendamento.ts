@@ -10,6 +10,7 @@ import {
 } from "@/lib/agendamento";
 import type { Estado } from "@/components/FormAcao";
 import type { ResultadoEtiquetas } from "@/lib/gs1";
+import { enviarEmailTeste } from "@/lib/avisos-email";
 
 const campo = (f: FormData, nome: string) => String(f.get(nome) ?? "").trim();
 const msg = (e: unknown) => (e instanceof Error ? e.message : "Não foi possível concluir.");
@@ -287,6 +288,19 @@ export async function acaoReverificarEtiquetas(id: number, leituras: unknown): P
     const resultado = await reverificarEtiquetas(u, Number(id), leituras);
     revalidatePath(`/agendamentos/${id}`);
     return { resultado };
+  } catch (e) {
+    return { erro: msg(e) };
+  }
+}
+
+/** Admin: envia o modelo do e-mail automático para um endereço (confere a configuração do Gmail). */
+export async function acaoEmailTeste(_: Estado, f: FormData): Promise<Estado> {
+  try {
+    const u = await exigirUsuario();
+    if (u.papel !== "admin") throw new Error("Só o administrador geral.");
+    await enviarEmailTeste(String(f.get("para") ?? ""));
+    revalidatePath("/admin/agendamento");
+    return { ok: "E-mail de teste enviado. Confira a caixa de entrada (e o spam)." };
   } catch (e) {
     return { erro: msg(e) };
   }

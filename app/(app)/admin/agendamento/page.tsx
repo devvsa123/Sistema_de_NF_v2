@@ -2,7 +2,14 @@ import { exigirAdmin } from "@/lib/auth";
 import { bloqueios, configAgendamento, dataBR, janelas } from "@/lib/agendamento";
 import { Cabecalho } from "@/components/ui";
 import { FormAcao } from "@/components/FormAcao";
-import { acaoBloquearDia, acaoDesbloquearDia, acaoSalvarCalendario } from "@/app/acoes/agendamento";
+import { acaoBloquearDia, acaoDesbloquearDia, acaoEmailTeste, acaoSalvarCalendario } from "@/app/acoes/agendamento";
+import { emailConfigurado } from "@/lib/email";
+import { ultimosEmails } from "@/lib/avisos-email";
+import { dataHora } from "@/lib/format";
+
+const SITUACAO_EMAIL: Record<string, [string, string]> = {
+  enviado: ["Enviado", "text-emerald-700"], erro: ["Erro", "text-red-700"], sem_destinatario: ["Sem e-mail cadastrado", "text-amber-700"], desativado: ["Envio desligado", "text-slate-500"],
+};
 
 export const metadata = { title: "Agendamento — Administração" };
 
@@ -11,7 +18,8 @@ const SEMANA = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "S�
 /** Horários de recebimento (janelas), capacidade, antecedência, validade do laudo e dias sem recebimento. */
 export default async function AdminAgendamento() {
   await exigirAdmin();
-  const [js, cfg, bl] = await Promise.all([janelas(), configAgendamento(), bloqueios()]);
+  const [js, cfg, bl, emails] = await Promise.all([janelas(), configAgendamento(), bloqueios(), ultimosEmails()]);
+  const comEmail = emailConfigurado();
   const linhas = [...js, ...Array.from({ length: 3 }, () => null)];
   return (
     <div className="max-w-4xl space-y-4">
@@ -61,6 +69,40 @@ export default async function AdminAgendamento() {
               </li>
             ))}
           </ul>
+        )}
+      </div>
+      <div className="cartao p-5">
+        <h2 className="text-[15px] font-semibold text-slate-900">E-mails automáticos aos fornecedores</h2>
+        <p className="text-xs text-slate-500">
+          Cópia por e-mail dos avisos do agendamento (confirmação, data alterada, ajustes, recusa, nova mensagem do Depósito, vaga reservada, chegada, não comparecimento e cancelamento pelo Depósito), enviada pela conta Gmail da ferramenta para o e-mail de contato do agendamento e dos usuários da empresa. O e-mail diz que é automático e nunca mostra quem do Depósito fez a ação.
+        </p>
+        <p className={`mt-2 text-sm font-semibold ${comEmail ? "text-emerald-700" : "text-amber-700"}`}>
+          {comEmail ? `✔ Envio ligado (${process.env.SMTP_USUARIO})${process.env.EMAIL_RESPONDER_PARA ? ` · respostas vão para ${process.env.EMAIL_RESPONDER_PARA}` : ""}` : "Envio desligado: configure SMTP_USUARIO e SMTP_SENHA na Vercel (veja o manual)."}
+        </p>
+        {comEmail && (
+          <FormAcao acao={acaoEmailTeste} botao="Enviar e-mail de teste" className="mt-3 flex flex-wrap items-end gap-2" classeBotao="botao h-9 text-sm">
+            <label className="block min-w-64 flex-1"><span className="rotulo">Enviar o modelo para</span><input name="para" type="email" required maxLength={200} className="campo h-9" placeholder="seu e-mail" /></label>
+          </FormAcao>
+        )}
+        {emails.length > 0 && (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-left text-slate-500"><tr><th className="py-1 pr-2">Quando</th><th className="pr-2">Assunto</th><th className="pr-2">Para</th><th>Situação</th></tr></thead>
+              <tbody className="divide-y divide-slate-100 text-slate-700">
+                {emails.map((e) => {
+                  const [rotulo, cor] = SITUACAO_EMAIL[e.situacao] ?? [e.situacao, ""];
+                  return (
+                    <tr key={e.id}>
+                      <td className="whitespace-nowrap py-1 pr-2">{dataHora(e.criado_em)}</td>
+                      <td className="pr-2">{e.assunto}</td>
+                      <td className="pr-2">{e.para || "—"}</td>
+                      <td className={`font-semibold ${cor}`} title={e.erro ?? undefined}>{rotulo}{e.erro ? ` (${e.erro.slice(0, 80)})` : ""}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

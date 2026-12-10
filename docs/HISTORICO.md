@@ -318,6 +318,9 @@ Um caso que vale conhecer antes de replicar:
   (ZXing em WebAssembly, servido em `/zxing`) e o servidor confere as regras da MAR 71000/522N (Tabelas 6 e 7), a OC, o GTIN e o
   lote do XML e o SSCC já usado em outras entregas (`lib/gs1.ts`). Fora do padrão, o PDF não é aceito; o Depósito vê o resultado
   e pode verificar de novo. O XML passa a guardar o GTIN (cEAN) e o lote/fabricação (rastro) de cada item.
+- **E-mails automáticos aos fornecedores** (062): cópia por e-mail dos avisos do agendamento, pela conta Gmail da ferramenta
+  (SMTP com senha de app; `SMTP_USUARIO`, `SMTP_SENHA`, `EMAIL_RESPONDER_PARA`). Modelo fixo de "e-mail automático, não responda",
+  sem o nome de quem agiu no Depósito; envio depois da resposta (`after`), registrado em `emails_enviados`; teste e registro em Admin → Agendamento.
 
 ---
 
@@ -349,6 +352,7 @@ a cada build.
 | 059 | Reserva de vaga de entrega para um fornecedor |
 | 060 | Bloqueio de um horário de entrega numa data |
 | 061 | Verificação automática das etiquetas GS1 do agendamento |
+| 062 | Registro dos e-mails automáticos aos fornecedores |
 
 A primeira linha de cada arquivo `.sql` explica o motivo da mudança.
 

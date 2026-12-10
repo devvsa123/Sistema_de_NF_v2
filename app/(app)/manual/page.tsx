@@ -474,6 +474,12 @@ export default async function Manual() {
           <li>Use a <B>pesquisa</B> no topo da lista para achar alguém pelo nome, NIP ou CNPJ, e os filtros de perfil, setor e situação.</li>
           <li>Somente o administrador geral pode <B>excluir</B> um usuário (botão no fim da tela de edição). O histórico das NF continua com o nome dele.</li>
         </Lista>
+        <p className="mt-3 font-semibold text-slate-900">E-mails automáticos aos fornecedores</p>
+        <Lista>
+          <li>Os avisos do agendamento ao fornecedor (entrega confirmada, data alterada, ajustes pedidos, recusa, nova mensagem do Depósito, vaga reservada, entrega recebida, não comparecimento e cancelamento pelo Depósito) também vão por <B>e-mail</B>, pela conta Gmail da ferramenta, para o e-mail de contato do agendamento e dos usuários da empresa. O e-mail diz que é <B>automático</B>, traz o link para a ferramenta e nunca mostra quem do Depósito fez a ação. Mensagens seguidas na conversa geram no máximo um e-mail a cada 30 minutos.</li>
+          <li><B>Para ligar</B>: na conta Google da ferramenta, ative a <B>verificação em duas etapas</B> e crie uma <B>senha de app</B> (Conta Google → Segurança → Senhas de app). Na Vercel (Settings → Environment Variables), cadastre <B>SMTP_USUARIO</B> (o endereço Gmail), <B>SMTP_SENHA</B> (a senha de app de 16 letras, nunca a senha da conta) e <B>EMAIL_RESPONDER_PARA</B> (o e-mail do Depósito que recebe respostas) e faça um novo deploy.</li>
+          <li>Em <Ir href="/admin/agendamento">Admin → Agendamento</Ir> aparece se o envio está ligado, o botão <B>Enviar e-mail de teste</B> e os últimos e-mails (enviado, erro ou <B>sem e-mail cadastrado</B>, quando a empresa não tem e-mail).</li>
+        </Lista>
         <p className="mt-3 font-semibold text-slate-900">Modelos de documentos</p>
         <Lista>
           <li>Em <Ir href="/admin/laudo">Modelos de documentos</Ir>, altere os <B>campos fixos</B> (nome, posto e cargo do Diretor e o tratamento na resolução) e salve. Os próximos pareceres saem com os novos valores; os já emitidos mantêm os da época.</li>

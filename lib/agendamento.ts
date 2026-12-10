@@ -13,6 +13,7 @@ import { danfeDoXml } from "./danfe-xml";
 import { XMLParser } from "fast-xml-parser";
 import { etapaPreRecebimento } from "./recebimento";
 import type { ItemNF } from "./nfe";
+import { avisarFornecedor, avisarReserva } from "./avisos-email";
 import { verificarEtiquetas, type Leitura, type ResultadoEtiquetas } from "./gs1";
 
 /**
@@ -554,6 +555,7 @@ export async function enviarMensagem(u: Usuario, id: number, mensagem: string) {
   await sql`insert into agendamento_eventos (agendamento_id, usuario_nome, fornecedor, texto, mensagem)
             values (${id}, ${u.papel === "empresa" ? u.nome : `${u.nome} (Depósito)`}, ${u.papel === "empresa"}, ${t}, true)`;
   await sql`update agendamentos set atualizado_em = now() where id = ${id}`;
+  if (u.papel !== "empresa" && a.status !== "rascunho") avisarFornecedor(id, "mensagem");
 }
 
 export async function cancelarAgendamento(u: Usuario, id: number, motivo: string) {
@@ -565,6 +567,7 @@ export async function cancelarAgendamento(u: Usuario, id: number, motivo: string
   await sql`update agendamentos set status = 'cancelado', motivo = ${texto(motivo, 500)}, atualizado_em = now() where id = ${id}`;
   await evento(sql, id, u, `Agendamento cancelado${motivo.trim() ? `: ${motivo.trim()}` : ""}`);
   await removerNotaAguardando(id);
+  if (u.papel !== "empresa" && a.status !== "rascunho") avisarFornecedor(id, "cancelado", texto(motivo, 500));
 }
 
 /** Conferência prévia do Depósito: confirma a data (pode trocar a janela), pede ajustes ou recusa. */
@@ -584,12 +587,16 @@ export async function analisarAgendamento(u: Usuario, id: number, d: {
     await sql`update agendamentos set status = 'confirmado', data = ${data}::date, janela_id = ${j.id}, inicio = ${j.inicio}::time, fim = ${j.fim}::time, motivo = ${motivo}, ${marcas} where id = ${id}`;
     await evento(sql, id, u, `Agendamento confirmado para ${data.split("-").reverse().join("/")}, ${j.inicio}–${j.fim}${motivo ? `. ${motivo}` : ""}`);
     await garantirNotaAguardando(u, id);
+    const mudou = a.data !== data || a.janela_id !== j.id;
+    if (a.status !== "confirmado") avisarFornecedor(id, "confirmado", motivo);
+    else if (mudou) avisarFornecedor(id, "data_alterada", motivo);
   } else {
     if (!motivo) throw new Error(d.decisao === "ajustes" ? "Descreva o que o fornecedor precisa corrigir." : "Informe o motivo da recusa.");
     const status = d.decisao === "ajustes" ? "ajustes" : "recusado";
     await sql`update agendamentos set status = ${status}, motivo = ${motivo}, ${marcas} where id = ${id}`;
     await evento(sql, id, u, `${d.decisao === "ajustes" ? "Ajustes pedidos" : "Agendamento recusado"}: ${motivo}`);
     if (status === "recusado") await removerNotaAguardando(id);
+    avisarFornecedor(id, status, motivo);
   }
 }
 
@@ -638,6 +645,7 @@ export async function registrarChegada(u: Usuario, id: number) {
   await evento(sql, id, u, `Chegada confirmada: NF ${a.numero_nf} cadastrada no Pré-Recebimento${r.anexado ? " (a NF já estava cadastrada: os dados foram anexados)" : ""}`);
   // os PDFs já estão nos documentos da NF: as cópias do agendamento saem do armazenamento
   if (!avisos.length) { const { apagarArquivosAgendamento } = await import("./limpeza"); await apagarArquivosAgendamento(id); }
+  avisarFornecedor(id, "recebido");
   return { notaId: r.id, numero: a.numero_nf, avisos };
 }
 
@@ -647,6 +655,7 @@ export async function marcarNaoCompareceu(u: Usuario, id: number) {
   if (!a) throw new Error("Só entregas confirmadas podem ser marcadas como não comparecidas.");
   await evento(sql, id, u, "Fornecedor não compareceu na data agendada");
   await removerNotaAguardando(id);
+  avisarFornecedor(id, "nao_compareceu");
 }
 
 // ------------------------------------------------------------------ configuração (administrador)
@@ -734,6 +743,7 @@ export async function reservarVaga(u: Usuario, d: { data: string; janelaId: numb
   }
   await sql`insert into agendamento_reservas (data, janela_id, empresa_cnpj, empresa_nome, exclusivo, obs, criado_por)
             values (${d.data}::date, ${j.id}, ${cnpjF}, ${nome}, ${d.exclusivo}, ${texto(d.obs, 300)}, ${u.nome})`;
+  avisarReserva(cnpjF, nome, d.data, j.inicio, j.fim);
   return { nome, quando: `${d.data.split("-").reverse().join("/")}, ${j.inicio}–${j.fim}` };
 }
 
