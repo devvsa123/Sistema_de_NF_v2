@@ -46,3 +46,5 @@ export async function enviarEmail(m: { para: string[]; assunto: string; html: st
 
 /** E-mail válido o bastante para enviar (evita lixo digitado no cadastro). */
 export const emailValido = (e: string | null | undefined) => !!e && /^[^\s@<>(),;:]+@[^\s@<>(),;:]+\.[a-z]{2,}$/i.test(e.trim());
+/** Um ou mais e-mails num campo (separados por vírgula, ponto e vírgula ou espaço). */
+export const separarEmails = (t: string | null | undefined) => (t ?? "").split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);

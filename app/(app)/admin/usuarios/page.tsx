@@ -17,7 +17,7 @@ export default async function Usuarios({ searchParams }: PageProps<"/admin/usuar
   const excluido = (await searchParams).excluido;
   const [usuarios, etapas] = await Promise.all([
     sql`
-      select u.id, u.login, u.nome, u.papel, u.ativo, u.pode_cadastrar, u.vice_diretor, u.gerencia_usuarios, u.analisa_agendamento, u.deve_trocar_senha,
+      select u.id, u.login, u.nome, u.papel, u.ativo, coalesce(u.email, '') as email, u.pode_cadastrar, u.vice_diretor, u.gerencia_usuarios, u.analisa_agendamento, u.deve_trocar_senha,
              coalesce((select array_agg(setor order by ordem) from (select e.setor, min(e.ordem) as ordem from usuario_etapas ue
                         join etapas e on e.id = ue.etapa_id and e.ativo where ue.usuario_id = u.id group by e.setor) s), '{}') as setores
       from usuarios u order by u.ativo desc, u.papel = 'empresa', u.nome`,
@@ -28,13 +28,16 @@ export default async function Usuarios({ searchParams }: PageProps<"/admin/usuar
     gestor: u.gerencia_usuarios && u.papel !== "admin",
     permissoes: u.papel === "interno" ? [u.vice_diretor && "Vice-Diretor", u.setores.join(", "), u.pode_cadastrar && "Cadastra NF", u.analisa_agendamento && "Atende fornecedores"].filter(Boolean).join(" · ")
       : u.papel === "empresa" ? "Somente as NF do próprio CNPJ" : u.papel === "admin" ? "Acesso total" : "Consulta todas as NF e relatórios",
-    ativo: u.ativo, situacao: u.ativo ? (u.deve_trocar_senha ? "Ativo · troca de senha pendente" : "Ativo") : "Inativo",
+    email: u.email, ativo: u.ativo, situacao: u.ativo ? (u.deve_trocar_senha ? "Ativo · troca de senha pendente" : "Ativo") : "Inativo",
     editavel: geral || (u.papel !== "admin" && !u.gerencia_usuarios),
   }));
   return (
     <div className="space-y-4">
       <Cabecalho titulo="Usuários e empresas" descricao="Quem acessa o sistema, com qual perfil e em quais setores trabalha. Fornecedores (empresas) têm o CNPJ como login.">
-        <Link href="/admin/usuarios/novo" className="botao">+ Novo usuário</Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/admin/usuarios/emails" className="botao-sec">E-mails dos fornecedores</Link>
+          <Link href="/admin/usuarios/novo" className="botao">+ Novo usuário</Link>
+        </div>
       </Cabecalho>
       {typeof excluido === "string" && (
         <p className="rounded-lg bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800" role="status">Usuário <strong>{excluido}</strong> excluído.</p>

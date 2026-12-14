@@ -29,6 +29,15 @@ export default async function EditarUsuario({ params }: PageProps<"/admin/usuari
           <label><span className="rotulo">Login (NIP ou CNPJ)</span><input name="login" defaultValue={u?.login ?? ""} className="campo" required inputMode="numeric" /></label>
         </div>
 
+        <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
+          <label>
+            <span className="rotulo">E-mail</span>
+            <input name="email" defaultValue={u?.email ?? ""} className="campo" maxLength={300} placeholder="nome@empresa.com.br" />
+            <span className="mt-1 block text-xs text-slate-500">Fornecedor: recebe os e-mails automáticos dos agendamentos. Para mais de um, separe por vírgula.</span>
+          </label>
+          <label><span className="rotulo">Telefone</span><input name="telefone" defaultValue={u?.telefone ?? ""} className="campo" maxLength={40} /></label>
+        </div>
+
         <fieldset className="space-y-2">
           <legend className="rotulo">Perfil de acesso</legend>
           {[

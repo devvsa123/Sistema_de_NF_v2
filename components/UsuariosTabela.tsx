@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 
 export type LinhaUsuario = {
   id: number; nome: string; login: string; loginFmt: string; papel: string; papelNome: string; setores: string[];
-  permissoes: string; gestor: boolean; ativo: boolean; situacao: string; editavel: boolean;
+  permissoes: string; gestor: boolean; ativo: boolean; situacao: string; editavel: boolean; email: string;
 };
 
 const sem = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -23,7 +23,8 @@ export function UsuariosTabela({ linhas, perfis, setores }: { linhas: LinhaUsuar
       if (setor && !u.setores.includes(setor)) return false;
       if (situacao === "ativos" && !u.ativo) return false;
       if (situacao === "inativos" && u.ativo) return false;
-      const alvo = sem(`${u.nome} ${u.login} ${u.loginFmt}`);
+      if (situacao === "sem_email" && (!u.ativo || u.papel !== "empresa" || u.email)) return false;
+      const alvo = sem(`${u.nome} ${u.login} ${u.loginFmt} ${u.email}`);
       return termos.every((t) => alvo.includes(t) || (/\d/.test(t) && u.login.includes(t.replace(/\D/g, ""))));
     });
   }, [linhas, q, papel, setor, situacao]);
@@ -33,7 +34,7 @@ export function UsuariosTabela({ linhas, perfis, setores }: { linhas: LinhaUsuar
       <div className="cartao grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr]">
         <label>
           <span className="rotulo">Pesquisar</span>
-          <input className="campo" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nome, NIP ou CNPJ" autoFocus />
+          <input className="campo" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nome, NIP, CNPJ ou e-mail" autoFocus />
         </label>
         <label>
           <span className="rotulo">Perfil</span>
@@ -53,7 +54,7 @@ export function UsuariosTabela({ linhas, perfis, setores }: { linhas: LinhaUsuar
         <label>
           <span className="rotulo">Situação</span>
           <select className="campo" value={situacao} onChange={(e) => setSituacao(e.target.value)}>
-            <option value="ativos">Ativos</option><option value="inativos">Inativos</option><option value="">Todos</option>
+            <option value="ativos">Ativos</option><option value="inativos">Inativos</option><option value="sem_email">Fornecedores sem e-mail</option><option value="">Todos</option>
           </select>
         </label>
       </div>
@@ -65,7 +66,11 @@ export function UsuariosTabela({ linhas, perfis, setores }: { linhas: LinhaUsuar
             {visiveis.length === 0 && <tr><td colSpan={6} className="py-8 text-center text-slate-500">Nenhum usuário encontrado.</td></tr>}
             {visiveis.map((u) => (
               <tr key={u.id} className={u.ativo ? "" : "opacity-60"}>
-                <td className="font-medium text-slate-900">{u.nome}</td>
+                <td>
+                  <span className="font-medium text-slate-900">{u.nome}</span>
+                  {u.email ? <span className="block text-xs text-slate-500">{u.email}</span>
+                    : u.papel === "empresa" && <span className="mt-0.5 inline-block rounded bg-amber-100 px-1.5 text-[10px] font-semibold uppercase text-amber-800">sem e-mail</span>}
+                </td>
                 <td className="whitespace-nowrap font-mono text-xs">{u.loginFmt}</td>
                 <td className="whitespace-nowrap">{u.papelNome}</td>
                 <td className="text-xs text-slate-600">

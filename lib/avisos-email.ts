@@ -1,7 +1,7 @@
 import "server-only";
 import { after } from "next/server";
 import { sql } from "./db";
-import { emailConfigurado, emailValido, enviarEmail, urlFerramenta } from "./email";
+import { emailConfigurado, emailValido, enviarEmail, separarEmails, urlFerramenta } from "./email";
 
 /**
  * E-mails automáticos ao fornecedor sobre o agendamento de entrega (cópia do que ele vê no sino da ferramenta).
@@ -98,7 +98,7 @@ ${linhas.map(([k, v]) => `<tr><td style="padding:6px 10px;border:1px solid #e2e8
 
 async function destinatarios(cnpj: string, contato?: string | null) {
   const us = await sql<{ email: string | null }[]>`select email from usuarios where empresa_cnpj = ${cnpj} and papel = 'empresa' and ativo`;
-  const todos = [contato, ...us.map((x) => x.email)].filter(emailValido).map((e) => e!.trim().toLowerCase());
+  const todos = [contato, ...us.flatMap((x) => separarEmails(x.email))].filter(emailValido).map((e) => e!.trim().toLowerCase());
   return [...new Set(todos)].slice(0, 10);
 }
 

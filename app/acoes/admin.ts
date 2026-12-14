@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { sql } from "@/lib/db";
 import { exigirAdmin, exigirGestorUsuarios, hashSenha, validarSenhaNova } from "@/lib/auth";
 import { soDigitos } from "@/lib/format";
+import { emailValido, separarEmails } from "@/lib/email";
+import { copiarEmailsDosAgendamentos } from "@/lib/emails-fornecedores";
 import { importarNotas, importarUsuarios, type Linha } from "@/lib/importar";
 import { etapasAtivas, setorReprovadas } from "@/lib/fluxo";
 import type { Estado } from "@/components/FormAcao";
@@ -131,6 +133,11 @@ export async function acaoSalvarUsuario(_: Estado, f: FormData): Promise<Estado>
     const erro = validarSenhaNova(senha, senha);
     if (erro) return { erro };
   }
+  const emails = separarEmails(campo(f, "email"));
+  const invalidos = emails.filter((e) => !emailValido(e));
+  if (invalidos.length) return { erro: `E-mail inválido: ${invalidos.join(", ")}. Para mais de um, separe por vírgula.` };
+  if (emails.length > 5) return { erro: "Informe no máximo 5 e-mails." };
+  const telefone = campo(f, "telefone").slice(0, 40) || null;
   const cnpjEmpresa = papel === "empresa" ? soDigitos(campo(f, "empresa_cnpj")) || login : null;
   if (papel === "empresa" && cnpjEmpresa!.length !== 14) return { erro: "Para fornecedores, informe o CNPJ com 14 dígitos." };
   const vice = papel === "interno" && marcado(f, "vice_diretor");
@@ -150,7 +157,7 @@ export async function acaoSalvarUsuario(_: Estado, f: FormData): Promise<Estado>
     await sql.begin(async (tx) => {
       if (cnpjEmpresa) await tx`insert into empresas (cnpj, nome) values (${cnpjEmpresa}, ${nome}) on conflict (cnpj) do nothing`;
       const dados = {
-        login, nome, papel, empresa_cnpj: cnpjEmpresa, ativo, gerencia_usuarios: gerencia,
+        login, nome, papel, empresa_cnpj: cnpjEmpresa, ativo, gerencia_usuarios: gerencia, email: emails.length ? [...new Set(emails)].join(", ") : null, telefone,
         pode_cadastrar: papel === "interno" && marcado(f, "pode_cadastrar"),
         analisa_agendamento: papel === "interno" && marcado(f, "analisa_agendamento"),
         trata_reprovadas: papel === "interno" && reprovadas,
@@ -236,4 +243,13 @@ export async function acaoSalvarToleranciaFila(_: Estado, f: FormData): Promise<
   }
   revalidatePath("/gerencial");
   return { ok: "Tolerância da fila salva. Os indicadores já foram recalculados." };
+}
+
+export async function acaoCopiarEmailsAgendamento(_: Estado, f: FormData): Promise<Estado> {
+  await exigirGestorUsuarios();
+  const id = Number(f.get("id")) || 0;
+  const n = await copiarEmailsDosAgendamentos(id ? [id] : []);
+  revalidatePath("/admin/usuarios/emails");
+  revalidatePath("/admin/usuarios");
+  redirect(`/admin/usuarios/emails?copiados=${n}`);
 }
