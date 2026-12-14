@@ -4,6 +4,7 @@ import { exigirUsuario } from "@/lib/auth";
 import { conversas, mensagensDoAgendamento, NOME_STATUS_AG, obterAgendamento, podeAnalisarAgendamento } from "@/lib/agendamento";
 import { Cabecalho } from "@/components/ui";
 import { ChatAgendamento } from "@/components/ChatAgendamento";
+import { sugestoesDoAgendamento } from "@/lib/respostas";
 import { SeloAgendamento } from "@/components/SeloAgendamento";
 import { FormAcao } from "@/components/FormAcao";
 import { acaoExcluirAgendamento } from "@/app/acoes/agendamento";
@@ -25,6 +26,7 @@ export default async function Atendimento({ searchParams }: PageProps<"/agendame
   const sp = await searchParams;
   const pedido = Number(sp.id) || lista[0]?.id || 0;
   const [a, msgs] = pedido ? await Promise.all([obterAgendamento(u, pedido), mensagensDoAgendamento(u, pedido)]) : [null, null];
+  const sugestoes = a && atende ? await sugestoesDoAgendamento(a) : [];
   // fornecedor: destaque para resposta do Depósito ainda não vista; Depósito: conversa esperando resposta
   const esperando = (c: (typeof lista)[number]) => (fornecedor ? c.naoLidas > 0 && c.id !== pedido : c.aguardando);
 
@@ -32,7 +34,9 @@ export default async function Atendimento({ searchParams }: PageProps<"/agendame
     <div className="space-y-4">
       <Cabecalho titulo={fornecedor ? "Conversas com o Depósito" : "Atendimento aos fornecedores"}
         descricao={fornecedor ? "Suas conversas com o Depósito sobre cada entrega. Para começar uma conversa, abra o agendamento e use “Fale com o Depósito”."
-          : "Conversas dos fornecedores sobre os agendamentos. Em destaque, as que esperam resposta. Tudo fica no histórico do agendamento e da NF."} />
+          : "Conversas dos fornecedores sobre os agendamentos. Em destaque, as que esperam resposta. Tudo fica no histórico do agendamento e da NF."}>
+        {atende && <Link href="/agendamentos/respostas" className="botao-sec">📋 Respostas prontas</Link>}
+      </Cabecalho>
       {lista.length === 0 ? (
         <div className="cartao px-6 py-12 text-center text-sm text-slate-500">Nenhuma conversa ainda.{fornecedor && <> Abra um <Link href="/agendamentos" className="font-medium text-marinha underline">agendamento</Link> e use “Fale com o Depósito”.</>}</div>
       ) : (
@@ -68,7 +72,7 @@ export default async function Atendimento({ searchParams }: PageProps<"/agendame
                   )}
                 </div>
               </div>
-              <ChatAgendamento key={a.id} id={a.id} inicial={msgs} souFornecedor={fornecedor} podeEscrever={fornecedor || atende} alto
+              <ChatAgendamento key={a.id} id={a.id} inicial={msgs} sugestoes={sugestoes} souFornecedor={fornecedor} podeEscrever={fornecedor || atende} alto
                 ciencia={!fornecedor && a.ciente_em ? { em: new Date(a.ciente_em).toISOString(), por: a.ciente_por ?? "" } : null}
                 titulo={fornecedor ? "Fale com o Depósito" : `Conversa com ${a.empresa_nome}`} />
             </div>

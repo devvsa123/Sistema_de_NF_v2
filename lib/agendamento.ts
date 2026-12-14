@@ -569,7 +569,7 @@ async function removerNotaAguardando(id: number) {
 }
 
 export async function enviarMensagem(u: Usuario, id: number, mensagem: string) {
-  const t = mensagem.trim().slice(0, 2000);
+  const t = mensagem.trim().slice(0, 4000);
   if (!t) throw new Error("Escreva a mensagem.");
   const [a] = await sql`select empresa_cnpj, status from agendamentos where id = ${id}`;
   if (!a || (u.papel === "empresa" && a.empresa_cnpj !== u.empresa_cnpj)) throw new Error("Agendamento não encontrado.");

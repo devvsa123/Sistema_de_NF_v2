@@ -11,6 +11,7 @@ import { FormAcao } from "@/components/FormAcao";
 import { EnviarPdfAgendamento } from "@/components/EnviarPdfAgendamento";
 import { AnaliseAgendamento, ChegadaAgendamento } from "@/components/AgendamentoAcoes";
 import { ChatAgendamento } from "@/components/ChatAgendamento";
+import { sugestoesDoAgendamento } from "@/lib/respostas";
 import { SemLaudo } from "@/components/SemLaudo";
 import { ResultadoEtiquetas } from "@/components/ResultadoEtiquetas";
 import { ReverificarEtiquetas } from "@/components/ReverificarEtiquetas";
@@ -53,6 +54,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
   const enviado = (await searchParams).enviado;
   const fornecedor = u.papel === "empresa";
   const [analista, recebedor, cfg, mensagens] = await Promise.all([podeAnalisarAgendamento(u), podeReceberAgendamento(u), configAgendamento(), mensagensDoAgendamento(u, a.id)]);
+  const sugestoes = analista ? await sugestoesDoAgendamento(a) : [];
   const aberto = ["rascunho", "solicitado", "ajustes", "confirmado"].includes(a.status);
   const editavel = fornecedor && aberto;
   const arquivo = (t: TipoArquivo) => a.arquivos.find((f) => f.tipo === t);
@@ -94,7 +96,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
   };
 
   const chat = (
-    <ChatAgendamento id={a.id} inicial={mensagens ?? []} souFornecedor={fornecedor} podeEscrever={fornecedor || analista} alto
+    <ChatAgendamento id={a.id} inicial={mensagens ?? []} sugestoes={sugestoes} souFornecedor={fornecedor} podeEscrever={fornecedor || analista} alto
       ciencia={!fornecedor && a.ciente_em ? { em: new Date(a.ciente_em).toISOString(), por: a.ciente_por ?? "" } : null}
       titulo={fornecedor ? "Fale com o Depósito" : `Conversa com ${a.empresa_nome}`}
       subtitulo={fornecedor ? "Dúvidas, mudanças e avisos sobre esta entrega. Tudo fica registrado." : "O fornecedor vê as respostas aqui e no sino. Tudo fica no histórico da NF."} />

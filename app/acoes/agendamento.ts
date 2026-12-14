@@ -11,6 +11,7 @@ import {
 import type { Estado } from "@/components/FormAcao";
 import type { ResultadoEtiquetas } from "@/lib/gs1";
 import { enviarEmailTeste } from "@/lib/avisos-email";
+import { excluirResposta, salvarResposta } from "@/lib/respostas";
 
 const campo = (f: FormData, nome: string) => String(f.get(nome) ?? "").trim();
 const msg = (e: unknown) => (e instanceof Error ? e.message : "Não foi possível concluir.");
@@ -304,4 +305,21 @@ export async function acaoEmailTeste(_: Estado, f: FormData): Promise<Estado> {
   } catch (e) {
     return { erro: msg(e) };
   }
+}
+
+export async function acaoSalvarResposta(_: Estado, f: FormData): Promise<Estado> {
+  try {
+    await salvarResposta(await exigirUsuario(), { id: Number(campo(f, "id")) || null, titulo: campo(f, "titulo"), texto: String(f.get("texto") ?? ""),
+      palavras: campo(f, "palavras"), ordem: num(campo(f, "ordem")), ativo: f.get("ativo") === "on" });
+  } catch (e) { return { erro: msg(e) }; }
+  revalidatePath("/agendamentos/respostas");
+  return { ok: "Resposta pronta salva." };
+}
+
+export async function acaoExcluirResposta(_: Estado, f: FormData): Promise<Estado> {
+  try {
+    await excluirResposta(await exigirUsuario(), Number(campo(f, "id")));
+  } catch (e) { return { erro: msg(e) }; }
+  revalidatePath("/agendamentos/respostas");
+  return { ok: "Resposta excluída." };
 }
