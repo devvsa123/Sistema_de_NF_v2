@@ -197,14 +197,21 @@ export async function vagasParaFornecedor(cnpj: string, ignorar?: number) {
   const hoje = await hojeSP();
   const de = await primeiroDiaAgendavel(hoje, cfg.antecedencia);
   let ate = somaDias(hoje, cfg.horizonte);
-  // a vaga reservada pelo Depósito vale mesmo dentro da antecedência mínima ou além do horizonte
-  const minhas = await reservasDoFornecedor(cnpj);
+  // a vaga reservada pelo Depósito vale mesmo dentro da antecedência mínima ou além do horizonte, e vale para TODAS as NF
+  // do fornecedor naquele dia (depois de agendar a primeira, ele continua podendo juntar outras NF na mesma reserva)
+  const minhas = await sql<{ data: string; janela_id: number }[]>`
+    select to_char(data, 'YYYY-MM-DD') as data, janela_id from agendamento_reservas
+    where cancelado_em is null and empresa_cnpj = ${cnpj} and data >= ${hoje}::date`;
   const reservados = new Set(minhas.map((r) => r.data));
   let inicio = de;
   for (const r of minhas) { if (r.data < inicio) inicio = r.data; if (r.data > ate) ate = r.data; }
   return (await agenda(inicio, ate, ignorar, cnpj))
     .filter((d) => (d.data >= de || reservados.has(d.data)) && !d.bloqueio && !d.exclusivoDe && d.janelas.some((j) => j.livres > 0))
-    .map((d) => ({ ...d, reservas: [], janelas: d.janelas.filter((j) => !j.bloqueio) })); // o fornecedor não recebe os dados das reservas (quem reservou, observação, outras empresas)
+    .map((d) => ({
+      ...d, reservas: [],
+      janelas: d.janelas.filter((j) => !j.bloqueio)
+        .map((j) => ({ ...j, reservada: j.reservada || minhas.some((r) => r.data === d.data && r.janela_id === j.id) })),
+    })); // o fornecedor não recebe os dados das reservas (quem reservou, observação, outras empresas)
 }
 
 /** O que o fornecedor sabe da reserva: só o dia e o horário (nunca quem reservou nem a observação interna). */
