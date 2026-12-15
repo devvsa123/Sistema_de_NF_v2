@@ -3,6 +3,7 @@ import { bloqueios, configAgendamento, dataBR, janelas } from "@/lib/agendamento
 import { Cabecalho } from "@/components/ui";
 import { FormAcao } from "@/components/FormAcao";
 import { acaoBloquearDia, acaoDesbloquearDia, acaoEmailTeste, acaoSalvarCalendario } from "@/app/acoes/agendamento";
+import { acaoReenviarAvisos } from "@/app/acoes/admin";
 import { emailConfigurado } from "@/lib/email";
 import { MODELOS_EMAIL, ultimosEmails } from "@/lib/avisos-email";
 import { dataHora } from "@/lib/format";
@@ -102,7 +103,15 @@ export default async function AdminAgendamento() {
                       <td className="whitespace-nowrap py-1 pr-2">{dataHora(e.criado_em)}</td>
                       <td className="pr-2">{e.assunto}</td>
                       <td className="pr-2">{e.para || "—"}</td>
-                      <td className={`font-semibold ${cor}`} title={e.erro ?? undefined}>{rotulo}{e.erro ? ` (${e.erro.slice(0, 80)})` : ""}</td>
+                      <td className={`font-semibold ${cor}`} title={e.erro ?? undefined}>
+                        {rotulo}{e.erro ? ` (${e.erro.slice(0, 80)})` : ""}
+                        {e.reenviado_em ? <span className="block font-normal text-slate-500">reenviado {dataHora(e.reenviado_em)}{e.reenviado_por ? ` por ${e.reenviado_por}` : ""}</span>
+                          : (e.situacao === "sem_destinatario" || e.situacao === "erro") && e.tipo !== "teste" && (
+                            <FormAcao acao={acaoReenviarAvisos} botao="Reenviar" classeBotao="block text-xs font-semibold text-marinha hover:underline">
+                              <input type="hidden" name="id" value={e.id} />
+                            </FormAcao>
+                          )}
+                      </td>
                     </tr>
                   );
                 })}

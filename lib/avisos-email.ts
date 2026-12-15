@@ -102,23 +102,79 @@ async function destinatarios(cnpj: string, contato?: string | null) {
   return [...new Set(todos)].slice(0, 10);
 }
 
-async function registrar(r: { tipo: string; agendamentoId?: number | null; cnpj: string; para: string[]; assunto: string; situacao: string; erro?: string }) {
-  await sql`insert into emails_enviados (tipo, agendamento_id, empresa_cnpj, para, assunto, situacao, erro)
-            values (${r.tipo}, ${r.agendamentoId ?? null}, ${r.cnpj}, ${r.para.join(", ")}, ${r.assunto.slice(0, 300)}, ${r.situacao}, ${r.erro?.slice(0, 500) ?? null})`;
+async function registrar(r: { tipo: string; agendamentoId?: number | null; cnpj: string; para: string[]; assunto: string; situacao: string; erro?: string; dados?: DadosEmail }) {
+  await sql`insert into emails_enviados (tipo, agendamento_id, empresa_cnpj, para, assunto, situacao, erro, dados)
+            values (${r.tipo}, ${r.agendamentoId ?? null}, ${r.cnpj}, ${r.para.join(", ")}, ${r.assunto.slice(0, 300)}, ${r.situacao}, ${r.erro?.slice(0, 500) ?? null},
+                    ${r.dados ? sql.json(r.dados as never) : null})`;
 }
 
-async function despachar(cnpj: string, contato: string | null, dados: DadosEmail, agendamentoId: number | null) {
+async function despachar(cnpj: string, contato: string | null, dados: DadosEmail, agendamentoId: number | null): Promise<string> {
   const m = montarEmail(dados);
-  if (!emailConfigurado()) return registrar({ tipo: dados.tipo, agendamentoId, cnpj, para: [], assunto: m.assunto, situacao: "desativado" });
+  const base = { tipo: dados.tipo, agendamentoId, cnpj, assunto: m.assunto, dados };
+  if (!emailConfigurado()) { await registrar({ ...base, para: [], situacao: "desativado" }); return "desativado"; }
   const para = await destinatarios(cnpj, contato);
-  if (!para.length) return registrar({ tipo: dados.tipo, agendamentoId, cnpj, para, assunto: m.assunto, situacao: "sem_destinatario" });
+  if (!para.length) { await registrar({ ...base, para, situacao: "sem_destinatario" }); return "sem_destinatario"; }
   try {
     await enviarEmail({ para, ...m });
-    await registrar({ tipo: dados.tipo, agendamentoId, cnpj, para, assunto: m.assunto, situacao: "enviado" });
+    await registrar({ ...base, para, situacao: "enviado" });
+    return "enviado";
   } catch (e) {
     console.error("E-mail ao fornecedor não enviado:", e);
-    await registrar({ tipo: dados.tipo, agendamentoId, cnpj, para, assunto: m.assunto, situacao: "erro", erro: e instanceof Error ? e.message : String(e) });
+    await registrar({ ...base, para, situacao: "erro", erro: e instanceof Error ? e.message : String(e) });
+    return "erro";
   }
+}
+
+/** Aviso que não chegou ao fornecedor (sem e-mail cadastrado ou erro) e ainda não foi reenviado. */
+export type AvisoPendente = { id: number; tipo: string; assunto: string; situacao: string; criado_em: Date; agendamento_id: number | null; empresa_cnpj: string };
+export const avisosNaoEntregues = (cnpj?: string) => sql<AvisoPendente[]>`
+  select id, tipo, assunto, situacao, criado_em, agendamento_id, empresa_cnpj from emails_enviados
+  where situacao in ('sem_destinatario', 'erro') and reenviado_em is null and tipo <> 'teste' and empresa_cnpj <> ''
+    ${cnpj ? sql`and empresa_cnpj = ${cnpj}` : sql``}
+  order by criado_em desc limit 500`;
+
+/**
+ * Reenvia avisos não entregues (ex.: o e-mail do fornecedor foi cadastrado depois). Monta o mesmo e-mail com os dados guardados
+ * (registros antigos, sem os dados: com a situação atual do agendamento). Marca o original como reenviado.
+ */
+export async function reenviarAvisos(quem: string, ids: number[]) {
+  if (!emailConfigurado()) throw new Error("O envio de e-mail não está configurado.");
+  const linhas = await sql<{ id: number; tipo: TipoAviso; agendamento_id: number | null; empresa_cnpj: string; dados: (Omit<DadosEmail, "geradoEm"> & { geradoEm: string }) | null; criado_em: Date }[]>`
+    select id, tipo, agendamento_id, empresa_cnpj, dados, criado_em from emails_enviados
+    where id in ${sql(ids.slice(0, 200))} and situacao in ('sem_destinatario', 'erro') and reenviado_em is null and tipo <> 'teste'`;
+  const r = { enviados: 0, semEmail: 0, erros: 0, ignorados: 0 };
+  linhas.sort((a, b) => +a.criado_em - +b.criado_em);
+  // vários avisos de "nova mensagem" do mesmo agendamento: basta reenviar o último
+  const ultimaMsg = new Map<number, number>();
+  for (const l of linhas) if (l.tipo === "mensagem" && l.agendamento_id) ultimaMsg.set(l.agendamento_id, l.id);
+  for (const l of linhas) {
+    if (l.tipo === "mensagem" && l.agendamento_id && ultimaMsg.get(l.agendamento_id) !== l.id) {
+      await sql`update emails_enviados set reenviado_em = now(), reenviado_por = ${quem} where id = ${l.id}`;
+      continue;
+    }
+    let dados: DadosEmail | null = l.dados ? { ...l.dados, geradoEm: new Date(l.dados.geradoEm) } : null;
+    let contato: string | null = null;
+    if (l.agendamento_id) {
+      const [a] = await sql<{ codigo: string; empresa_nome: string; numero_nf: string; oc: string | null; status: string; data: string | null; inicio: string | null; fim: string | null; contato_email: string | null; motivo: string | null; recebido_em: Date | null }[]>`
+        select codigo, empresa_nome, numero_nf, oc, status, to_char(data, 'YYYY-MM-DD') as data, inicio::text, fim::text, contato_email, motivo, recebido_em from agendamentos where id = ${l.agendamento_id}`;
+      if (a) {
+        contato = a.contato_email;
+        dados ??= {
+          tipo: l.tipo, empresa: a.empresa_nome, codigo: a.codigo, nf: a.numero_nf, oc: a.oc, situacao: SITUACAO[a.status] ?? a.status,
+          quando: l.tipo === "recebido" ? (a.recebido_em ? new Date(a.recebido_em).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "")
+            : a.data ? `${br(a.data)}${a.inicio ? `, das ${hora(a.inicio)} às ${hora(a.fim)}` : ""}` : "",
+          motivo: ["ajustes", "recusado", "cancelado", "confirmado", "data_alterada"].includes(l.tipo) ? a.motivo : null,
+          link: `${urlFerramenta()}/agendamentos/${l.agendamento_id}`, geradoEm: new Date(l.criado_em),
+        };
+      }
+    }
+    if (!dados) { r.ignorados++; continue; }
+    const s = await despachar(l.empresa_cnpj, contato, dados, l.agendamento_id);
+    if (s === "enviado") r.enviados++; else if (s === "sem_destinatario") r.semEmail++; else r.erros++;
+    // o original sai da lista de pendentes quando o reenvio chega; sem e-mail ou com erro, o reenvio vira o novo pendente
+    await sql`update emails_enviados set reenviado_em = now(), reenviado_por = ${quem} where id = ${l.id}`;
+  }
+  return r;
 }
 
 /** Roda depois da resposta (não atrasa a tela); fora de uma requisição, roda na hora. Falhas só ficam no registro. */
@@ -190,5 +246,5 @@ export async function enviarEmailTeste(para: string, modelo: TipoAviso | "todos"
   return tipos.length;
 }
 
-export const ultimosEmails = () => sql<{ id: number; tipo: string; para: string; assunto: string; situacao: string; erro: string | null; criado_em: Date }[]>`
-  select id, tipo, para, assunto, situacao, erro, criado_em from emails_enviados order by criado_em desc limit 30`;
+export const ultimosEmails = () => sql<{ id: number; tipo: string; para: string; assunto: string; situacao: string; erro: string | null; criado_em: Date; reenviado_em: Date | null; reenviado_por: string | null; empresa_cnpj: string }[]>`
+  select id, tipo, para, assunto, situacao, erro, criado_em, reenviado_em, reenviado_por, empresa_cnpj from emails_enviados order by criado_em desc limit 30`;

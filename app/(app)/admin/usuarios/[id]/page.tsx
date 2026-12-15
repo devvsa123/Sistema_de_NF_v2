@@ -4,11 +4,14 @@ import { sql } from "@/lib/db";
 import { etapasAtivas, setoresDe, setorReprovadas } from "@/lib/fluxo";
 import { FormAcao } from "@/components/FormAcao";
 import { Voltar } from "@/components/ui";
-import { acaoExcluirUsuario, acaoSalvarUsuario } from "@/app/acoes/admin";
+import { acaoExcluirUsuario, acaoReenviarAvisos, acaoSalvarUsuario } from "@/app/acoes/admin";
+import { avisosNaoEntregues } from "@/lib/avisos-email";
+import { dataHora } from "@/lib/format";
 
 export const metadata = { title: "Usuário — Administração" };
 
-export default async function EditarUsuario({ params }: PageProps<"/admin/usuarios/[id]">) {
+export default async function EditarUsuario({ params, searchParams }: PageProps<"/admin/usuarios/[id]">) {
+  const sp = await searchParams;
   const quem = await exigirGestorUsuarios();
   const geral = quem.papel === "admin";
   const { id } = await params;
@@ -18,10 +21,25 @@ export default async function EditarUsuario({ params }: PageProps<"/admin/usuari
   if (!geral && u && (u.papel === "admin" || u.gerencia_usuarios)) redirect("/admin/usuarios");
   const [etapas, setorReprov] = await Promise.all([etapasAtivas(), setorReprovadas()]);
   const setores = setoresDe(etapas);
+  const cnpjEmp = u?.papel === "empresa" ? (u.empresa_cnpj ?? u.login) : null;
+  const pendentes = cnpjEmp ? await avisosNaoEntregues(cnpjEmp) : [];
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <Voltar href="/admin/usuarios">Usuários</Voltar>
       <h1 className="titulo">{novo ? "Novo usuário" : `Editar ${u!.nome}`}</h1>
+      {typeof sp.reenvio === "string" && <p role="status" className="rounded-lg bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">{sp.reenvio}</p>}
+      {sp.reenviar === "1" && !pendentes.length && <p role="status" className="rounded-lg bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">Usuário salvo.</p>}
+      {pendentes.length > 0 && (
+        <section className="rounded-xl border border-red-200 bg-red-50/60 p-4 text-sm">
+          <p className="font-semibold text-red-900">{pendentes.length} aviso(s) por e-mail não chegaram a esta empresa{u?.email ? "" : " (sem e-mail cadastrado)"}</p>
+          <ul className="mt-1 space-y-0.5 text-xs text-red-900/80">{pendentes.slice(0, 10).map((p) => <li key={p.id}>{dataHora(p.criado_em)} · {p.assunto.replace(/^\[DepFMRJ\]\s*/, "")}</li>)}</ul>
+          {u?.email ? (
+            <FormAcao acao={acaoReenviarAvisos} botao={`Reenviar para ${u.email}`} classeBotao="botao mt-2 h-9 text-sm">
+              <input type="hidden" name="cnpj" value={cnpjEmp!} /><input type="hidden" name="voltar" value={`/admin/usuarios/${u!.id}`} />
+            </FormAcao>
+          ) : <p className="mt-2 text-xs text-red-900">Cadastre o e-mail abaixo e salve: depois aparece aqui o botão para reenviar.</p>}
+        </section>
+      )}
       <FormAcao acao={acaoSalvarUsuario} botao="Salvar usuário" className="cartao space-y-5 p-5">
         {!novo && <input type="hidden" name="id" value={u!.id} />}
         <div className="grid gap-4 sm:grid-cols-2">

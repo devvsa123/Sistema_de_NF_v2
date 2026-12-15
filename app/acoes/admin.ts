@@ -3,10 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { sql } from "@/lib/db";
-import { exigirAdmin, exigirGestorUsuarios, hashSenha, validarSenhaNova } from "@/lib/auth";
+import { exigirAdmin, exigirGestorUsuarios, exigirUsuario, hashSenha, podeGerirUsuarios, validarSenhaNova } from "@/lib/auth";
 import { soDigitos } from "@/lib/format";
 import { emailValido, separarEmails } from "@/lib/email";
-import { copiarEmailsDosAgendamentos } from "@/lib/emails-fornecedores";
+import { copiarEmailsDosAgendamentos, emailsDosFornecedores } from "@/lib/emails-fornecedores";
+import { avisosNaoEntregues, reenviarAvisos } from "@/lib/avisos-email";
+import { podeAnalisarAgendamento } from "@/lib/agendamento";
 import { importarNotas, importarUsuarios, type Linha } from "@/lib/importar";
 import { etapasAtivas, setorReprovadas } from "@/lib/fluxo";
 import type { Estado } from "@/components/FormAcao";
@@ -153,8 +155,9 @@ export async function acaoSalvarUsuario(_: Estado, f: FormData): Promise<Estado>
   const reprovadas = setores.includes(await setorReprovadas());
   const hash = senha ? await hashSenha(senha) : null;
   const gerencia = (papel === "interno" || papel === "consulta") && (geral ? marcado(f, "gerencia_usuarios") : !!alvo?.gerencia_usuarios);
+  let salvo = id;
   try {
-    await sql.begin(async (tx) => {
+    salvo = await sql.begin(async (tx) => {
       if (cnpjEmpresa) await tx`insert into empresas (cnpj, nome) values (${cnpjEmpresa}, ${nome}) on conflict (cnpj) do nothing`;
       const dados = {
         login, nome, papel, empresa_cnpj: cnpjEmpresa, ativo, gerencia_usuarios: gerencia, email: emails.length ? [...new Set(emails)].join(", ") : null, telefone,
@@ -177,11 +180,14 @@ export async function acaoSalvarUsuario(_: Estado, f: FormData): Promise<Estado>
       }
       await tx`delete from usuario_etapas where usuario_id = ${uid}`;
       for (const e of etapas) await tx`insert into usuario_etapas (usuario_id, etapa_id) select ${uid}, id from etapas where id = ${e} and ativo`;
+      return uid;
     });
   } catch (e) {
     return { erro: msg(e) };
   }
   revalidatePath("/admin/usuarios");
+  // fornecedor com e-mail e avisos que não chegaram: volta ao cadastro, que mostra o botão de reenviar
+  if (cnpjEmpresa && emails.length && salvo && (await avisosNaoEntregues(cnpjEmpresa)).length) redirect(`/admin/usuarios/${salvo}?reenviar=1`);
   redirect("/admin/usuarios");
 }
 
@@ -252,4 +258,30 @@ export async function acaoCopiarEmailsAgendamento(_: Estado, f: FormData): Promi
   revalidatePath("/admin/usuarios/emails");
   revalidatePath("/admin/usuarios");
   redirect(`/admin/usuarios/emails?copiados=${n}`);
+}
+
+/** Reenvia os avisos que não chegaram ao fornecedor: um aviso (id), os de uma empresa (cnpj) ou todos os de quem já tem e-mail (todos). */
+export async function acaoReenviarAvisos(_: Estado, f: FormData): Promise<Estado> {
+  const u = await exigirUsuario();
+  if (!(u.papel === "admin" || podeGerirUsuarios(u) || (await podeAnalisarAgendamento(u)))) return { erro: "Seu perfil não reenvia avisos." };
+  let ids: number[];
+  const id = Number(f.get("id")) || 0, cnpj = soDigitos(campo(f, "cnpj"));
+  if (id) ids = [id];
+  else if (cnpj) ids = (await avisosNaoEntregues(cnpj)).map((a) => a.id);
+  else {
+    const comEmail = (await emailsDosFornecedores()).filter((x) => x.situacao !== "sem_email").flatMap((x) => x.pendentes.map((p) => p.id));
+    ids = comEmail;
+  }
+  if (!ids.length) return { ok: "Nenhum aviso pendente para reenviar." };
+  let r;
+  try { r = await reenviarAvisos(u.nome, ids); } catch (e) { return { erro: msg(e) }; }
+  revalidatePath("/admin/usuarios/emails");
+  revalidatePath("/admin/agendamento");
+  revalidatePath("/admin/usuarios");
+  const partes = [r.enviados && `${r.enviados} enviado(s)`, r.semEmail && `${r.semEmail} continua(m) sem e-mail cadastrado`, r.erros && `${r.erros} com erro`, r.ignorados && `${r.ignorados} sem dados para reenviar`].filter(Boolean);
+  const texto = r.enviados ? `Reenvio dos avisos: ${partes.join(" · ")}.` : `Nenhum aviso enviado: ${partes.join(" · ") || "nada a reenviar"}.`;
+  // o quadro com o botão some depois do reenvio: o resultado aparece na página de volta
+  const voltar = campo(f, "voltar");
+  if (voltar.startsWith("/") && !voltar.startsWith("//")) redirect(`${voltar.split("?")[0]}?reenvio=${encodeURIComponent(texto)}`);
+  return r.enviados ? { ok: texto } : { erro: texto };
 }
