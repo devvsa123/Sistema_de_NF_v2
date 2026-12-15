@@ -224,7 +224,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
                     <label className="block"><span className="rotulo">Ordem de Compra (OC) *</span><input name="oc" required maxLength={60} className="campo" placeholder="A NF não traz a OC" /></label>
                   )}
                   {!a.sem_laudo && (
-                    <label className="block"><span className="rotulo">Data de emissão do laudo *</span><input name="laudo_emissao" type="date" defaultValue={a.laudo_emissao ?? ""} required max={hoje} className="campo" /></label>
+                    <label className="block"><span className="rotulo">Data de emissão do laudo *</span><input name="laudo_emissao" type="date" defaultValue={a.laudo_emissao ?? ""} required max={hoje} className="campo" title="A data impressa no laudo laboratorial (não é a data da entrega)" /><span className="mt-0.5 block text-[11px] text-slate-500">A data impressa no laudo laboratorial, <b>não a data da entrega</b> (a entrega é escolhida abaixo).</span></label>
                   )}
                   <label className="block"><span className="rotulo">Quantidade de volumes (caixas)</span><input name="volumes" type="number" min={1} defaultValue={a.volumes ?? ""} className="campo" placeholder="opcional" /></label>
                 </div>
