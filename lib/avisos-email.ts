@@ -103,9 +103,17 @@ async function destinatarios(cnpj: string, contato?: string | null) {
 }
 
 async function registrar(r: { tipo: string; agendamentoId?: number | null; cnpj: string; para: string[]; assunto: string; situacao: string; erro?: string; dados?: DadosEmail }) {
-  await sql`insert into emails_enviados (tipo, agendamento_id, empresa_cnpj, para, assunto, situacao, erro, dados)
-            values (${r.tipo}, ${r.agendamentoId ?? null}, ${r.cnpj}, ${r.para.join(", ")}, ${r.assunto.slice(0, 300)}, ${r.situacao}, ${r.erro?.slice(0, 500) ?? null},
-                    ${r.dados ? sql.json(r.dados as never) : null})`;
+  try {
+    await sql`insert into emails_enviados (tipo, agendamento_id, empresa_cnpj, para, assunto, situacao, erro, dados)
+              values (${r.tipo}, ${r.agendamentoId ?? null}, ${r.cnpj}, ${r.para.join(", ")}, ${r.assunto.slice(0, 300)}, ${r.situacao}, ${r.erro?.slice(0, 500) ?? null},
+                      ${r.dados ? sql.json(JSON.parse(JSON.stringify(r.dados))) : null})`;
+  } catch (e) {
+    // o registro nunca pode sumir: sem os dados do reenvio, mas com a situação e o motivo
+    console.error("Registro do e-mail com os dados falhou:", e);
+    const erro = [r.erro, `registro: ${e instanceof Error ? e.message : String(e)}`].filter(Boolean).join(" | ");
+    await sql`insert into emails_enviados (tipo, agendamento_id, empresa_cnpj, para, assunto, situacao, erro)
+              values (${r.tipo}, ${r.agendamentoId ?? null}, ${r.cnpj}, ${r.para.join(", ")}, ${r.assunto.slice(0, 300)}, ${r.situacao}, ${erro.slice(0, 500)})`;
+  }
 }
 
 async function despachar(cnpj: string, contato: string | null, dados: DadosEmail, agendamentoId: number | null): Promise<string> {
@@ -186,6 +194,18 @@ function emSegundoPlano(f: () => Promise<unknown>) {
 /** Avisa o fornecedor por e-mail sobre o agendamento (o estado é lido do banco no momento do envio). */
 export function avisarFornecedor(agendamentoId: number, tipo: TipoAviso, motivo?: string | null) {
   emSegundoPlano(async () => {
+    try { await avisar(agendamentoId, tipo, motivo); } catch (e) {
+      // falha antes do envio (ex.: banco): fica no registro como erro, para aparecer no Admin e poder ser reenviado
+      console.error("Aviso por e-mail falhou:", e);
+      const [a] = await sql<{ empresa_cnpj: string; codigo: string; numero_nf: string }[]>`select empresa_cnpj, codigo, numero_nf from agendamentos where id = ${agendamentoId}`.catch(() => []);
+      await registrar({ tipo, agendamentoId, cnpj: a?.empresa_cnpj ?? "", para: [], assunto: `[DepFMRJ] ${tipo} – NF ${a?.numero_nf ?? "?"} – Agendamento ${a?.codigo ?? agendamentoId}`,
+        situacao: "erro", erro: `Falha antes do envio: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  });
+}
+
+async function avisar(agendamentoId: number, tipo: TipoAviso, motivo?: string | null) {
+  {
     const [a] = await sql<{ codigo: string; empresa_cnpj: string; empresa_nome: string; numero_nf: string; oc: string | null; status: string; data: string | null; inicio: string | null; fim: string | null; contato_email: string | null; recebido_em: Date | null }[]>`
       select codigo, empresa_cnpj, empresa_nome, numero_nf, oc, status, to_char(data, 'YYYY-MM-DD') as data, inicio::text, fim::text, contato_email, recebido_em
       from agendamentos where id = ${agendamentoId}`;
@@ -202,7 +222,7 @@ export function avisarFornecedor(agendamentoId: number, tipo: TipoAviso, motivo?
       tipo, empresa: a.empresa_nome, codigo: a.codigo, nf: a.numero_nf, oc: a.oc, situacao: SITUACAO[a.status] ?? a.status,
       quando, motivo: motivo ?? null, link: `${urlFerramenta()}/agendamentos/${agendamentoId}`, geradoEm: new Date(),
     }, agendamentoId);
-  });
+  }
 }
 
 /** Vaga reservada pelo Depósito (ainda não há agendamento). */
