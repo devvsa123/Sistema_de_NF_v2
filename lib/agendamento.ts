@@ -584,7 +584,8 @@ export async function enviarMensagem(u: Usuario, id: number, mensagem: string) {
   await sql`insert into agendamento_eventos (agendamento_id, usuario_nome, fornecedor, texto, mensagem)
             values (${id}, ${u.papel === "empresa" ? u.nome : `${u.nome} (Depósito)`}, ${u.papel === "empresa"}, ${t}, true)`;
   await sql`update agendamentos set atualizado_em = now() where id = ${id}`;
-  if (u.papel !== "empresa" && a.status !== "rascunho") avisarFornecedor(id, "mensagem");
+  // o fornecedor que ainda está montando o agendamento (rascunho) também precisa saber que o Depósito respondeu
+  if (u.papel !== "empresa") avisarFornecedor(id, "mensagem");
 }
 
 export async function cancelarAgendamento(u: Usuario, id: number, motivo: string) {
