@@ -8,7 +8,7 @@ import type { Notificacao } from "@/lib/notificacoes";
 import { dataHora } from "@/lib/format";
 import { JanelaComentarios } from "./ComentariosNota";
 
-const INTERVALO = 20_000;
+const INTERVALO = 60_000; // aba aberta e visível; com a aba escondida não consulta (cada consulta é uma execução na Vercel)
 
 function bipe() {
   try {
@@ -70,7 +70,7 @@ export function Avisos({ fornecedor = false }: { fornecedor?: boolean }) {
 
   useEffect(() => {
     const primeira = setTimeout(atualizar, 0);
-    const t = setInterval(atualizar, INTERVALO);
+    const t = setInterval(() => { if (document.visibilityState === "visible") void atualizar(); }, INTERVALO);
     const foco = () => document.visibilityState === "visible" && atualizar();
     document.addEventListener("visibilitychange", foco);
     return () => { clearTimeout(primeira); clearInterval(t); document.removeEventListener("visibilitychange", foco); };

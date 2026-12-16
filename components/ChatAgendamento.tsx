@@ -46,7 +46,7 @@ export function ChatAgendamento({ id, inicial, souFornecedor, podeEscrever, titu
     const t = setInterval(async () => {
       if (document.visibilityState !== "visible") return;
       try { const r = await acaoConversa(id); setMsgs(r.mensagens); } catch { /* tenta no próximo ciclo */ }
-    }, 10_000);
+    }, 15_000);
     return () => clearInterval(t);
   }, [id]);
   useEffect(() => { fim.current?.scrollIntoView({ block: "nearest" }); }, [msgs.length]);
