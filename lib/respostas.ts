@@ -1,4 +1,5 @@
 import "server-only";
+import { comoResolver } from "./ajuda-etiquetas";
 import { sql } from "./db";
 import type { Usuario } from "./auth";
 import { configAgendamento, dataBR, podeAnalisarAgendamento, primeiroDiaAgendavel, type Agendamento } from "./agendamento";
@@ -12,7 +13,7 @@ export type SugestaoResposta = { id: number; titulo: string; texto: string; pala
 /** Campos que podem ser usados nos textos (trocados pelos dados do agendamento aberto). */
 export const CAMPOS_RESPOSTA: [string, string][] = [
   ["fornecedor", "nome do fornecedor"], ["nf", "número da NF"], ["codigo", "código do agendamento"], ["oc", "número da OC"],
-  ["data_entrega", "data da entrega marcada"], ["horario", "horário da entrega"], ["problemas_etiquetas", "lista de problemas e avisos da verificação automática das etiquetas"],
+  ["data_entrega", "data da entrega marcada"], ["horario", "horário da entrega"], ["problemas_etiquetas", "lista de problemas e avisos da verificação automática das etiquetas"], ["como_resolver_etiquetas", "passo a passo para corrigir os problemas das etiquetas"],
   ["antecedencia", "dias úteis de antecedência mínima"], ["primeiro_dia", "primeiro dia que o fornecedor pode agendar hoje"], ["laudo_meses", "validade do laudo (meses)"],
 ];
 
@@ -50,6 +51,12 @@ function problemasEtiquetas(v: ResultadoEtiquetas | null | undefined) {
   return [...v.erros.map((e) => `• ${e}`), ...(v.avisos.length ? ["", "Avisos:", ...v.avisos.map((e) => `• ${e}`)] : [])].join("\n");
 }
 
+function comoResolverEtiquetas(v: ResultadoEtiquetas | null | undefined) {
+  if (!v) return "";
+  const { ajudas, causaUnica } = comoResolver(v.erros, v.avisos);
+  return [...(causaUnica ? [causaUnica, ""] : []), ...ajudas.flatMap((x, i) => [`${ajudas.length > 1 ? `${i + 1}. ` : ""}${x.titulo}`, ...x.passos.map((p) => `   • ${p}`), ""])].join("\n").trim();
+}
+
 /** Respostas ativas, com os {campos} preenchidos pelos dados do agendamento (para sugerir na conversa). */
 export async function sugestoesDoAgendamento(a: Agendamento & { arquivos?: { tipo: string; verificacao?: ResultadoEtiquetas | null }[] }): Promise<SugestaoResposta[]> {
   const [lista, cfg] = await Promise.all([listarRespostas(), configAgendamento()]);
@@ -59,6 +66,7 @@ export async function sugestoesDoAgendamento(a: Agendamento & { arquivos?: { tip
     fornecedor: a.empresa_nome, nf: a.numero_nf, codigo: a.codigo, oc: a.oc ?? "informada na NF",
     data_entrega: a.data ? dataBR(a.data) : "a definir", horario: a.inicio && a.fim ? `${a.inicio}–${a.fim}` : "a definir",
     problemas_etiquetas: problemasEtiquetas(a.arquivos?.find((f) => f.tipo === "etiquetas")?.verificacao),
+    como_resolver_etiquetas: comoResolverEtiquetas(a.arquivos?.find((f) => f.tipo === "etiquetas")?.verificacao),
     antecedencia: String(cfg.antecedencia), primeiro_dia: dataBR(await primeiroDiaAgendavel(hoje, cfg.antecedencia)), laudo_meses: String(cfg.laudoMeses),
   };
   return lista.map((r) => ({
