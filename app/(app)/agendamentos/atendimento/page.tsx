@@ -8,6 +8,7 @@ import { sugestoesDoAgendamento } from "@/lib/respostas";
 import { SeloAgendamento } from "@/components/SeloAgendamento";
 import { FormAcao } from "@/components/FormAcao";
 import { acaoExcluirAgendamento } from "@/app/acoes/agendamento";
+import { AbasAtendimento } from "@/components/AbasAtendimento";
 
 export const metadata = { title: "Atendimento aos fornecedores" };
 
@@ -36,7 +37,9 @@ export default async function Atendimento({ searchParams }: PageProps<"/agendame
         descricao={fornecedor ? "Suas conversas com o Depósito sobre cada entrega. Para começar uma conversa, abra o agendamento e use “Fale com o Depósito”."
           : "Conversas dos fornecedores sobre os agendamentos. Em destaque, as que esperam resposta. Tudo fica no histórico do agendamento e da NF."}>
         {atende && <Link href="/agendamentos/respostas" className="botao-sec">📋 Respostas prontas</Link>}
+        {atende && <Link href="/comunicados?nova=1" className="botao-sec">✉️ Mensagem a uma empresa</Link>}
       </Cabecalho>
+      {atende && <AbasAtendimento ativa="agendamentos" />}
       {lista.length === 0 ? (
         <div className="cartao px-6 py-12 text-center text-sm text-slate-500">Nenhuma conversa ainda.{fornecedor && <> Abra um <Link href="/agendamentos" className="font-medium text-marinha underline">agendamento</Link> e use “Fale com o Depósito”.</>}</div>
       ) : (

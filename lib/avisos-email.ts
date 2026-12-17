@@ -9,7 +9,7 @@ import { emailConfigurado, emailValido, enviarEmail, separarEmails, urlFerrament
  * em emails_enviados. Destinatários: o e-mail de contato do agendamento e os e-mails dos usuários ativos da empresa.
  */
 
-export type TipoAviso = "confirmado" | "data_alterada" | "ajustes" | "recusado" | "mensagem" | "reserva" | "recebido" | "nao_compareceu" | "cancelado";
+export type TipoAviso = "confirmado" | "data_alterada" | "ajustes" | "recusado" | "mensagem" | "reserva" | "recebido" | "nao_compareceu" | "cancelado" | "comunicado";
 
 const SITUACAO: Record<string, string> = {
   rascunho: "Rascunho", solicitado: "Aguardando conferência", ajustes: "Ajustes pedidos", confirmado: "Confirmado", recebido: "Recebido",
@@ -21,7 +21,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 
 export type DadosEmail = {
   tipo: TipoAviso; empresa: string; codigo?: string; nf?: string; oc?: string | null; situacao?: string;
-  quando?: string; motivo?: string | null; link: string; geradoEm: Date;
+  quando?: string; motivo?: string | null; link: string; geradoEm: Date; assunto?: string;
 };
 
 /** Título e texto de cada aviso (o resto do e-mail é fixo). */
@@ -36,6 +36,7 @@ function conteudo(d: DadosEmail): { titulo: string; texto: string } {
     case "reserva": return { titulo: "Vaga reservada para a sua entrega", texto: `Há uma vaga reservada para a sua empresa em ${q}. Acesse a ferramenta e faça o agendamento com os dados da NF para garantir a vaga.` };
     case "recebido": return { titulo: "Entrega recebida", texto: `A chegada do material foi registrada em ${q}. A NF segue agora para o trâmite de recebimento no Depósito.` };
     case "nao_compareceu": return { titulo: "Entrega não realizada", texto: `A entrega agendada para ${q} não foi realizada. Para entregar, faça um novo agendamento na ferramenta.` };
+    case "comunicado": return { titulo: `Mensagem do Depósito${d.assunto ? `: ${d.assunto}` : ""}`, texto: d.motivo ?? "" };
     case "cancelado": return { titulo: "Agendamento cancelado pelo Depósito", texto: `O agendamento foi cancelado pelo Depósito.${d.motivo ? ` Motivo: ${d.motivo}` : ""} Em caso de dúvida, use a conversa do agendamento na ferramenta.` };
   }
 }
@@ -43,7 +44,16 @@ function conteudo(d: DadosEmail): { titulo: string; texto: string } {
 /** Monta o e-mail (assunto, HTML e texto simples) no modelo padrão de aviso automático. */
 export function montarEmail(d: DadosEmail) {
   const { titulo, texto } = conteudo(d);
-  const assunto = `[DepFMRJ] ${titulo}${d.nf ? ` – NF ${d.nf}` : ""}${d.codigo ? ` – Agendamento ${d.codigo}` : ""}`;
+  const comunicado = d.tipo === "comunicado";
+  const assunto = comunicado ? `[DepFMRJ] Mensagem do Depósito${d.nf ? ` – NF ${d.nf}` : ""}${d.assunto ? ` – ${d.assunto}` : ""}`
+    : `[DepFMRJ] ${titulo}${d.nf ? ` – NF ${d.nf}` : ""}${d.codigo ? ` – Agendamento ${d.codigo}` : ""}`;
+  const origem = comunicado ? "a partir de uma mensagem do Depósito para a sua empresa" : "a partir de uma atualização no seu agendamento";
+  const abertura = comunicado ? "O Depósito de Fardamento da Marinha no Rio de Janeiro (DepFMRJ) enviou uma mensagem para a sua empresa na Ferramenta de Gestão de Notas Fiscais:"
+    : "Houve uma atualização no seu agendamento de entrega na Ferramenta de Gestão de Notas Fiscais do Depósito de Fardamento da Marinha no Rio de Janeiro (DepFMRJ):";
+  const duvidas = comunicado ? "Se precisar responder, use o botão acima e responda pela própria mensagem, na ferramenta. Esta caixa de e-mail não é monitorada e as respostas enviadas para cá não serão lidas."
+    : "Dúvidas sobre este agendamento devem ser tratadas pela conversa do próprio agendamento, na ferramenta. Esta caixa de e-mail não é monitorada e as respostas enviadas para cá não serão lidas.";
+  const motivoRodape = comunicado ? "Você recebeu este e-mail porque a sua empresa é fornecedora do DepFMRJ e tem acesso à Ferramenta de Gestão de NF."
+    : "Você recebeu este e-mail porque a sua empresa tem um agendamento de entrega na Ferramenta de Gestão de NF do DepFMRJ.";
   const quandoGerado = d.geradoEm.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" });
   const linhas: [string, string][] = [
     ["Agendamento", d.codigo ?? ""], ["Nota fiscal", d.nf ?? ""], ["Ordem de Compra", d.oc ?? ""], ["Situação", d.situacao ?? ""], ["Data e horário", d.quando ?? ""],
@@ -54,29 +64,29 @@ export function montarEmail(d: DadosEmail) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #e2e8f0">
 <tr><td style="background:#0b2a4a;color:#ffffff;padding:16px 24px;font-size:16px;font-weight:bold">Ferramenta de Gestão de Notas Fiscais – DepFMRJ</td></tr>
 <tr><td style="background:#fef3c7;color:#78350f;padding:12px 24px;font-size:13px;border-bottom:1px solid #fde68a">
-<strong>⚠️ Este é um e-mail automático. Não responda a esta mensagem.</strong><br>Ele foi gerado pela Ferramenta de Gestão de Notas Fiscais do DepFMRJ, a partir de uma atualização no seu agendamento.</td></tr>
+<strong>⚠️ Este é um e-mail automático. Não responda a esta mensagem.</strong><br>Ele foi gerado pela Ferramenta de Gestão de Notas Fiscais do DepFMRJ, ${origem}.</td></tr>
 <tr><td style="padding:24px;font-size:14px;line-height:1.55">
 <p style="margin:0 0 12px">Prezado(a) fornecedor(a) <strong>${esc(d.empresa)}</strong>,</p>
-<p style="margin:0 0 16px">Houve uma atualização no seu agendamento de entrega na Ferramenta de Gestão de Notas Fiscais do Depósito de Fardamento da Marinha no Rio de Janeiro (DepFMRJ):</p>
+<p style="margin:0 0 16px">${abertura}</p>
 <p style="margin:0 0 6px;font-size:16px;font-weight:bold;color:#0b2a4a">${esc(titulo)}</p>
-<p style="margin:0 0 16px">${esc(texto)}</p>
+<p style="margin:0 0 16px;white-space:pre-line">${esc(texto)}</p>
 ${linhas.length ? `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:0 0 20px;font-size:13px">
 ${linhas.map(([k, v]) => `<tr><td style="padding:6px 10px;border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;width:40%">${esc(k)}</td><td style="padding:6px 10px;border:1px solid #e2e8f0">${esc(v)}</td></tr>`).join("\n")}
 </table>` : ""}
 <p style="margin:0 0 20px"><a href="${esc(d.link)}" style="display:inline-block;background:#0b2a4a;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:bold">Abrir na ferramenta</a></p>
-<p style="margin:0 0 16px;font-size:13px;color:#475569">Dúvidas sobre este agendamento devem ser tratadas pela <strong>conversa do próprio agendamento</strong>, na ferramenta. Esta caixa de e-mail não é monitorada e as respostas enviadas para cá não serão lidas.</p>
+<p style="margin:0 0 16px;font-size:13px;color:#475569">${esc(duvidas)}</p>
 <p style="margin:0">Atenciosamente,<br><strong>Depósito de Fardamento da Marinha no Rio de Janeiro – DepFMRJ</strong><br>Ferramenta de Gestão de Notas Fiscais</p>
 </td></tr>
-<tr><td style="padding:12px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b">Você recebeu este e-mail porque a sua empresa tem um agendamento de entrega na Ferramenta de Gestão de NF do DepFMRJ. Mensagem gerada automaticamente em ${esc(quandoGerado)}. Não responda.</td></tr>
+<tr><td style="padding:12px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b">${esc(motivoRodape)} Mensagem gerada automaticamente em ${esc(quandoGerado)}. Não responda.</td></tr>
 </table></td></tr></table></body></html>`;
 
   const textoSimples = [
     "*** ESTE É UM E-MAIL AUTOMÁTICO. NÃO RESPONDA A ESTA MENSAGEM. ***",
-    "Ele foi gerado pela Ferramenta de Gestão de Notas Fiscais do DepFMRJ, a partir de uma atualização no seu agendamento.",
+    `Ele foi gerado pela Ferramenta de Gestão de Notas Fiscais do DepFMRJ, ${origem}.`,
     "",
     `Prezado(a) fornecedor(a) ${d.empresa},`,
     "",
-    "Houve uma atualização no seu agendamento de entrega na Ferramenta de Gestão de Notas Fiscais do Depósito de Fardamento da Marinha no Rio de Janeiro (DepFMRJ):",
+    abertura,
     "",
     titulo.toUpperCase(),
     texto,
@@ -85,7 +95,7 @@ ${linhas.map(([k, v]) => `<tr><td style="padding:6px 10px;border:1px solid #e2e8
     "",
     `Para ver os detalhes e responder, acesse a ferramenta: ${d.link}`,
     "",
-    "Dúvidas sobre este agendamento devem ser tratadas pela conversa do próprio agendamento, na ferramenta. Esta caixa de e-mail não é monitorada e as respostas enviadas para cá não serão lidas.",
+    duvidas,
     "",
     "Atenciosamente,",
     "Depósito de Fardamento da Marinha no Rio de Janeiro – DepFMRJ",
@@ -225,6 +235,19 @@ async function avisar(agendamentoId: number, tipo: TipoAviso, motivo?: string | 
   }
 }
 
+/** Mensagem do Depósito à empresa (aba Mensagens às empresas): envia na hora e devolve a situação, para a tela avisar se não há e-mail. */
+export async function avisarComunicado(c: { id: number; cnpj: string; empresa: string; nf: string | null; assunto: string; texto: string }) {
+  try {
+    return await despachar(c.cnpj, null, {
+      tipo: "comunicado", empresa: c.empresa, nf: c.nf ?? undefined, assunto: c.assunto, motivo: c.texto,
+      link: `${urlFerramenta()}/comunicados?id=${c.id}`, geradoEm: new Date(),
+    }, null);
+  } catch (e) {
+    console.error("E-mail da mensagem à empresa falhou:", e);
+    return "erro";
+  }
+}
+
 /** Vaga reservada pelo Depósito (ainda não há agendamento). */
 export function avisarReserva(cnpj: string, empresa: string, data: string, inicio: string, fim: string) {
   emSegundoPlano(() => despachar(cnpj, null, {
@@ -242,10 +265,11 @@ const EXEMPLO: Record<TipoAviso, { situacao: string; motivo?: string }> = {
   recebido: { situacao: "Recebido" },
   nao_compareceu: { situacao: "Não compareceu" },
   cancelado: { situacao: "Cancelado", motivo: "Entrega reagendada a pedido do fornecedor." },
+  comunicado: { situacao: "", motivo: "Informamos que não haverá recebimento de material na sexta-feira, 18/12. As entregas agendadas para esse dia serão remarcadas." },
 };
 export const MODELOS_EMAIL: [TipoAviso, string][] = [
   ["confirmado", "Entrega confirmada"], ["data_alterada", "Data alterada"], ["ajustes", "Ajustes pedidos"], ["recusado", "Agendamento recusado"],
-  ["mensagem", "Nova mensagem do Depósito"], ["reserva", "Vaga reservada"], ["recebido", "Entrega recebida"], ["nao_compareceu", "Não compareceu"], ["cancelado", "Cancelado pelo Depósito"],
+  ["mensagem", "Nova mensagem do Depósito"], ["reserva", "Vaga reservada"], ["recebido", "Entrega recebida"], ["nao_compareceu", "Não compareceu"], ["cancelado", "Cancelado pelo Depósito"], ["comunicado", "Mensagem do Depósito à empresa"],
 ];
 
 /** E-mail de teste (Admin): envia um modelo (ou todos) com dados fictícios, para conferir a configuração e o visual. */

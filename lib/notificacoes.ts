@@ -3,6 +3,7 @@ import { sql } from "./db";
 import { podeGerirUsuarios, type Usuario } from "./auth";
 import { podeAnalisarAgendamento, reservasDoFornecedor } from "./agendamento";
 import { cnpj } from "./format";
+import { comunicadosNovos } from "./comunicados";
 
 /**
  * Notificações do sino (além das mensagens em que a pessoa foi marcada):
@@ -35,6 +36,9 @@ export async function notificacoesDe(u: Usuario): Promise<Notificacao[]> {
       saida.push({ chave: `res:${r.id}`, tipo: "novidade", titulo: "Vaga reservada para a sua entrega",
         texto: `${r.data.split("-").reverse().join("/")}, ${r.inicio}–${r.fim}. Envie a NF em Novo agendamento e escolha este horário.`,
         href: "/agendamentos/novo", em: r.criado_em.toISOString() });
+    for (const c of await comunicadosNovos(u))
+      saida.push({ chave: `com:${c.id}:${c.criado_em.getTime()}`, tipo: "mensagem", titulo: `Mensagem do Depósito · ${c.assunto}${c.numero_nf ? ` (NF ${c.numero_nf})` : ""}`,
+        texto: c.texto, href: `/comunicados?id=${c.id}`, em: c.criado_em.toISOString() });
     for (const x of nov)
       saida.push({ chave: `ag:${x.id}:${x.criado_em.getTime()}`, tipo: x.mensagem ? "mensagem" : "novidade",
         titulo: `${x.mensagem ? "Mensagem do Depósito" : "Atualização"} · entrega ${x.codigo} (NF ${x.numero_nf})${x.n > 1 ? ` · ${x.n} novidades` : ""}`,
@@ -50,6 +54,9 @@ export async function notificacoesDe(u: Usuario): Promise<Notificacao[]> {
         where e.criado_em > coalesce(l.lido_em, '-infinity')
         order by a.id, e.criado_em desc limit 20`,
     ]);
+    for (const c of await comunicadosNovos(u))
+      saida.push({ chave: `com:${c.id}:${c.criado_em.getTime()}`, tipo: "mensagem", titulo: `Resposta de ${c.empresa_nome} · ${c.assunto}${c.numero_nf ? ` (NF ${c.numero_nf})` : ""}`,
+        texto: c.texto, href: `/comunicados?id=${c.id}`, em: c.criado_em.toISOString() });
     for (const m of msgs)
       saida.push({ chave: `agm:${m.id}:${m.criado_em.getTime()}`, tipo: "mensagem", titulo: `Mensagem de ${m.empresa_nome} · entrega ${m.codigo} (NF ${m.numero_nf})`, texto: m.texto, href: `/agendamentos/${m.id}#conversa`, em: m.criado_em.toISOString() });
     for (const a of conferir)
