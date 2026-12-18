@@ -51,8 +51,24 @@ export async function aplicarDecisao(u: Usuario, notaId: number, d: DecisaoGrava
       });
       return " Reprovação mantida: a NF foi para Reprovadas.";
     }
+    // Arrecadar Parcialmente com o parecer reprovando só parte dos itens: os reprovados vão para Reprovadas (aguardando retirada)
+    // e a NF segue como parcial, só com os aprovados
+    let separados = "";
+    if (opcao === "Arrecadar Parcialmente") {
+      const { reprovacaoParcialPendente, separarItensReprovados } = await import("./reprovacao-parcial");
+      const [l] = await sql`select dados from laudos where nota_id = ${notaId} order by criado_em desc limit 1`;
+      const f = (l?.dados as { formulario?: { resultado_visual?: string; resultado_laboratorial?: string } } | undefined)?.formulario ?? {};
+      const novo = await sql.begin(async (tx) => {
+        const parcial = await reprovacaoParcialPendente(tx, notaId);
+        return parcial ? separarItensReprovados(tx, u, notaId, parcial.reprovados, {
+          obs: texto, visual: f.resultado_visual === "Reprovado" ? "Sim" : "Não",
+          laboratorial: f.resultado_laboratorial === "Reprovado" ? "Sim" : f.resultado_laboratorial === "Não se aplica" ? "Não ocorreu" : "Não",
+        }) : null;
+      });
+      if (novo) separados = " Os itens reprovados no parecer foram separados em Reprovadas (aguardando retirada) e a NF segue como NF PARCIAL.";
+    }
     await executarAcao(u, notaId, "avancar", { obs: texto });
-    return ` ${opcao}: a NF seguiu para a próxima etapa.`;
+    return ` ${opcao}: a NF seguiu para a próxima etapa.${separados}`;
   } catch (e) {
     return ` A decisão foi registrada, mas a NF não pôde ser movimentada: ${e instanceof Error ? e.message : "erro"}`;
   }

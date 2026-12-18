@@ -6,11 +6,12 @@ import type { BotaoFila } from "./FilaTabela";
 import type { Acao } from "@/lib/fluxo";
 
 /** Botões de tramitação na tela de detalhe de uma NF. */
-export function AcoesNota({ id, botoes }: { id: number; botoes: BotaoFila[] }) {
+export function AcoesNota({ id, botoes, avisoReprovacao = "" }: { id: number; botoes: BotaoFila[]; avisoReprovacao?: string }) {
   const [obs, setObs] = useState("");
   const [reprovando, setReprovando] = useState(false);
   const [visual, setVisual] = useState("");
   const [lab, setLab] = useState("");
+  const [separar, setSeparar] = useState(true);
   const [erro, setErro] = useState("");
   const [pendente, iniciar] = useTransition();
 
@@ -18,7 +19,7 @@ export function AcoesNota({ id, botoes }: { id: number; botoes: BotaoFila[] }) {
     if (acao === "reprovar" && !reprovando) return setReprovando(true);
     setErro("");
     iniciar(async () => {
-      const r = await acaoTramitar([id], acao, { obs, visual, laboratorial: lab });
+      const r = await acaoTramitar([id], acao, { obs, visual, laboratorial: lab, separarReprovados: !!avisoReprovacao && separar });
       if (r.erros.length) setErro(r.erros.join(" "));
       else {
         setObs("");
@@ -29,6 +30,15 @@ export function AcoesNota({ id, botoes }: { id: number; botoes: BotaoFila[] }) {
 
   return (
     <div className="space-y-3">
+      {reprovando && avisoReprovacao && (
+        <div className="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
+          <p>✂️ {avisoReprovacao}</p>
+          <label className="flex items-start gap-2"><input type="radio" className="mt-1" checked={separar} onChange={() => setSeparar(true)} />
+            <span><strong>Reprovar só os itens reprovados no parecer</strong> (a NF segue no trâmite como NF parcial)</span></label>
+          <label className="flex items-start gap-2"><input type="radio" className="mt-1" checked={!separar} onChange={() => setSeparar(false)} />
+            <span><strong>Reprovar a NF inteira</strong> (todos os itens aguardam a retirada)</span></label>
+        </div>
+      )}
       {reprovando && (
         <div className="grid gap-3 rounded-lg bg-red-50 p-3 sm:grid-cols-2">
           <label>

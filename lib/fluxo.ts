@@ -130,7 +130,11 @@ export async function registrarEvento(
 }
 
 /** comentario: a observação foi digitada pela pessoa (aparece em Comentários); sem ela, é mensagem do sistema. */
-export type OpcoesAcao = { obs?: string; visual?: string; laboratorial?: string; comentario?: boolean };
+export type OpcoesAcao = {
+  obs?: string; visual?: string; laboratorial?: string; comentario?: boolean;
+  /** reprovar: com o parecer reprovando só parte dos itens, separa esses itens e a NF segue como parcial (senão reprova a NF inteira) */
+  separarReprovados?: boolean;
+};
 
 /** Executa uma ação de tramitação em uma NF, validando perfil e caminho dentro de uma transação. */
 export async function executarAcao(u: Usuario, notaId: number, acao: Acao, op: OpcoesAcao = {}): Promise<void> {
@@ -191,6 +195,12 @@ export async function executarAcao(u: Usuario, notaId: number, acao: Acao, op: O
         break;
       case "reprovar": {
         if (!op.obs?.trim()) throw new Error("Informe o motivo da reprovação.");
+        // parecer com só parte dos itens reprovada: separa os reprovados e a NF segue como parcial
+        if (!mapa && op.separarReprovados) {
+          const { reprovacaoParcialPendente, separarItensReprovados } = await import("./reprovacao-parcial");
+          const parcial = await reprovacaoParcialPendente(tx, nota.id);
+          if (parcial && (await separarItensReprovados(tx, u, nota.id, parcial.reprovados, { obs: op.obs, visual: op.visual, laboratorial: op.laboratorial }))) break;
+        }
         await tx`update notas set status = 'reprovada', etapa_desde = now(), reprov_visual = ${op.visual || null}, reprov_laboratorial = ${op.laboratorial || null} where id = ${nota.id}`;
         const detalhe = [op.visual && `Perícia visual: ${op.visual}`, op.laboratorial && `Perícia laboratorial: ${op.laboratorial}`, op.obs].filter(Boolean).join(" · ");
         await registrarEvento(tx, { ...base, tipo: "reprovacao", movimento: true, para_etapa_id: nota.etapa_id, para_status: "reprovada", para_nome: "Reprovada", texto: detalhe });

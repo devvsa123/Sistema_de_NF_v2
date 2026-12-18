@@ -130,7 +130,9 @@ function faltasDaNota(tav: DadosRecebimento | null, checklist: DadosRecebimento 
 async function recalcularParcial(tx: Tx, u: Usuario, notaId: number) {
   const ult = async (docs: string[]) => (await tx`select dados from docs_recebimento where nota_id = ${notaId} and doc in ${tx(docs)} order by criado_em desc limit 1`)[0]?.dados?.formulario as DadosRecebimento | undefined;
   const faltas = faltasDaNota((await ult(["tav", "ambos"])) ?? null, (await ult(["checklist", "ambos"])) ?? null);
-  const [n] = await tx`select parcial from notas where id = ${notaId}`;
+  const [n] = await tx`select parcial, reprovacao_parcial from notas where id = ${notaId}`;
+  // itens separados por reprovação parcial na perícia: a NF continua parcial
+  if (n?.reprovacao_parcial) faltas.unshift(n.reprovacao_parcial as string);
   const parcial = faltas.length > 0;
   const motivo = faltas.join("; ").slice(0, 1000) || null;
   await tx`update notas set parcial = ${parcial}, parcial_motivo = ${motivo} where id = ${notaId}`;

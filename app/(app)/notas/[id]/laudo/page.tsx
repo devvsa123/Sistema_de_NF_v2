@@ -47,7 +47,7 @@ export default async function Laudo({ params, searchParams }: PageProps<"/notas/
         <div><p className="rotulo">Valor</p><p>{moeda(nota.valor)}</p></div>
       </div>
 
-      <FormLaudo id={id} inicial={ultimo ?? {}} />
+      <FormLaudo id={id} inicial={ultimo ?? {}} itens={(nf.itens ?? []).map((i) => ({ n: i.n, descricao: i.descricao, qtd: Number(i.qtd) || 0, un: i.un }))} />
 
       {laudos.length > 0 && (
         <section className="cartao mt-6 p-5">

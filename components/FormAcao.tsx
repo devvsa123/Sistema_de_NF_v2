@@ -1,15 +1,17 @@
 "use client";
 
-import { useActionState, type ReactNode } from "react";
+import { startTransition, useActionState, type ReactNode } from "react";
 
 export type Estado = { erro?: string; ok?: string };
 export type AcaoForm = (anterior: Estado, dados: FormData) => Promise<Estado>;
 
 /** Formulário ligado a uma Server Action, com mensagem de erro/sucesso e botão com estado de envio. */
 export function FormAcao({
-  acao, children, botao, className = "", classeBotao = "botao", confirmar,
+  acao, children, botao, className = "", classeBotao = "botao", confirmar, manterCampos = false,
 }: {
   acao: AcaoForm; children?: ReactNode; botao: ReactNode; className?: string; classeBotao?: string; confirmar?: string;
+  /** não limpa o formulário depois do envio (formulários longos: um erro de validação não apaga o que foi preenchido) */
+  manterCampos?: boolean;
 }) {
   const [estado, enviar, pendente] = useActionState(acao, {});
   return (
@@ -17,7 +19,13 @@ export function FormAcao({
       action={enviar}
       className={className}
       onSubmit={(e) => {
-        if (confirmar && !window.confirm(confirmar)) e.preventDefault();
+        if (confirmar && !window.confirm(confirmar)) { e.preventDefault(); return; }
+        if (manterCampos) {
+          // envia sem a limpeza automática do formulário que o React faz depois de uma action
+          e.preventDefault();
+          const dados = new FormData(e.currentTarget);
+          startTransition(() => enviar(dados));
+        }
       }}
     >
       {children}

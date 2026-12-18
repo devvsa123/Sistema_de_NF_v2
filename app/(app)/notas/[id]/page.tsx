@@ -99,6 +99,16 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
   const travas = interno && !mapa ? (await prioridadesDaNota(nota.id)).filter((p) => !p.resolvido_em) : [];
   const travada = travas.length > 0 && u.papel !== "admin";
   const MOVIMENTO: Acao[] = ["retornar", "reabrir", "reprovar", "retirar", "avancar"];
+  // reprovação parcial na perícia: itens separados (com a justificativa do perito) e o outro registro da mesma NF
+  type ItemRep = { n: number; descricao: string; qtd: number; un: string; resultado: string; obs: string };
+  const [repInfo] = !mapa && interno ? await sql<{ itens_reprovados: ItemRep[] | null }[]>`select itens_reprovados from notas where id = ${nota.id}` : [];
+  const partesReprovadas = !mapa && interno && nota.reprovacao_parcial ? await sql<{ id: number; status: string }[]>`select id, status from notas where reprovacao_parcial_de = ${nota.id} order by id` : [];
+  const itensRep = (repInfo?.itens_reprovados ?? []).filter((i) => i.resultado === "Reprovado");
+  const itensParecer = (laudos[0]?.dados.formulario.itens ?? []) as ItemRep[];
+  const repParecer = itensParecer.filter((i) => i.resultado === "Reprovado");
+  const avisoParcial = !nota.reprovacao_parcial && repParecer.length && repParecer.length < itensParecer.length
+    ? `Reprovação PARCIAL (parecer): ${repParecer.length} de ${itensParecer.length} item(ns) reprovado(s) — ${repParecer.map((i) => `item ${i.n} – ${i.descricao}`).join("; ")}. Escolha abaixo se reprova só esses itens ou a NF inteira.`
+    : "";
   const botoes = (["retornar", "reabrir", "reprovar", "arrecadar", "armazenar", "retirar", "avancar"] as Acao[])
     .filter((a) => permitidas.includes(a) && !(travada && MOVIMENTO.includes(a))).map((a) => ROTULOS[a]);
   const podiaTramitar = permitidas.some((a) => MOVIMENTO.includes(a));
@@ -122,7 +132,8 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
               {nota.complemento_de && <span className="rounded-full bg-orange-600 px-2.5 py-0.5 text-xs font-bold uppercase text-white">Complemento de falta</span>}
               <Selo nota={nota} paraEmpresa={!interno} />
               {interno && nota.status === "em_tramite" && nota.indicacao_reprovacao && <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-bold uppercase text-white">{nota.indicacao_reprovacao === "tecnica" ? "Reprovação indicada pela Técnica" : "Reprovada na perícia — aguarda resolução do Diretor"}</span>}
-              {interno && nota.parcial && <span title={nota.parcial_motivo ?? undefined} className="rounded-full bg-orange-500 px-2.5 py-0.5 text-xs font-bold uppercase text-white">NF Parcial — recebida a menor</span>}
+              {interno && nota.parcial && <span title={nota.parcial_motivo ?? undefined} className="rounded-full bg-orange-500 px-2.5 py-0.5 text-xs font-bold uppercase text-white">{nota.reprovacao_parcial ? "NF Parcial — itens reprovados na perícia" : "NF Parcial — recebida a menor"}</span>}
+              {nota.reprovacao_parcial_de && <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-bold uppercase text-white">Reprovada parcialmente</span>}
               {nota.sob_medida && <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-700 ring-1 ring-inset ring-violet-200">Sob medida</span>}
               {interno && !mapa && <span title={descreverMotivo(nota.tipo_nf_motivo) || undefined} className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${nota.tipo_nf === "servico" ? "bg-teal-50 text-teal-800 ring-teal-200" : "bg-slate-50 text-slate-600 ring-slate-200"}`}>NF de {nota.tipo_nf === "servico" ? "serviço" : "material"}</span>}
             </div>
@@ -181,6 +192,18 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
           <p className="mt-3 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-900 ring-1 ring-orange-200">
             📦 <strong>Complemento de falta:</strong> este trâmite é a entrega do que faltou na <Link href={`/notas/${nota.complemento_de}#falta`} className="font-semibold underline">NF {nota.numero} original</Link>. Os itens são as quantidades que faltaram (ou todos os itens da NF, quando a falta não foi registrada no Check-list).
           </p>
+        )}
+        {interno && itensRep.length > 0 && (
+          <div className={`mt-3 rounded-lg px-3 py-2 text-sm ring-1 ${nota.reprovacao_parcial_de ? "bg-red-50 text-red-900 ring-red-200" : "bg-orange-50 text-orange-900 ring-orange-200"}`}>
+            {nota.reprovacao_parcial_de ? (
+              <p>⛔ <strong>NF reprovada parcialmente:</strong> este registro tem só os itens da NF {nota.numero} reprovados na perícia, aguardando a retirada pelo fornecedor. Os itens aprovados seguem no trâmite na <Link href={`/notas/${nota.reprovacao_parcial_de}`} className="font-semibold underline">NF {nota.numero} (parcial)</Link>.</p>
+            ) : (
+              <p>✂️ <strong>NF parcial por reprovação na perícia:</strong> os itens abaixo foram reprovados e separados{partesReprovadas.length ? <> no <Link href={`/notas/${partesReprovadas[0].id}`} className="font-semibold underline">registro da NF reprovada parcialmente</Link> ({partesReprovadas[0].status === "reprovada" ? "aguardando retirada" : partesReprovadas[0].status})</> : null}. Esta NF segue no trâmite só com os itens aprovados.</p>
+            )}
+            <ul className="mt-1 list-disc pl-5">
+              {itensRep.map((i) => <li key={i.n}><strong>Item {i.n}</strong> – {i.descricao} ({Number(i.qtd).toLocaleString("pt-BR")} {i.un}){i.obs ? <>: <em>{i.obs}</em></> : null}</li>)}
+            </ul>
+          </div>
         )}
         {nota.status === "aguardando_entrega" && (
           <p className="mt-3 rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900 ring-1 ring-violet-200">
@@ -264,7 +287,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
                 : <>Há {travas.length} pendência(s) aberta(s): os setores não tramitam esta NF até serem resolvidas, mas você, como administrador geral, pode tramitar.</>}
             </p>
           )}
-          {botoes.length > 0 && <AcoesNota id={nota.id} botoes={botoes} />}
+          {botoes.length > 0 && <AcoesNota id={nota.id} botoes={botoes} avisoReprovacao={avisoParcial} />}
         </div>
       )}
 

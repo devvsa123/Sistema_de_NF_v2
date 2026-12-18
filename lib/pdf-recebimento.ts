@@ -524,7 +524,8 @@ function quadroDecisao(c: Ctx, campo: string, rotulo: string, opcoes: string[], 
 /** Parecer da Divisão Técnica em PDF, com campos para o Perito, o Encarregado da Divisão Técnica e o Diretor. */
 export type AmostraParecer = { nome: string; ped: boolean; qtd: number; un: string; amostras: number; ac: number; re: number; faixa: string; tamanhos: { tamanho: string; amostra: number }[] };
 
-export async function pdfParecer(v: Valores, ids: { nota: number; laudo: number }, amostragem: AmostraParecer[] = []) {
+export async function pdfParecer(v: Valores, ids: { nota: number; laudo: number }, amostragem: AmostraParecer[] = [],
+  itens: { n: number; descricao: string; qtd: number; un: string; resultado: string; obs: string }[] = []) {
   const { CAMPO_PERITO, DECISOES } = await import("./parecer-campos");
   const prot = v.protocolo || String(ids.laudo);
   const c = await iniciar(`Parecer ${prot} — NF ${v.numero_nf}`, `Parecer da Divisão Técnica nº ${prot}, NF ${v.numero_nf}`,
@@ -551,6 +552,20 @@ export async function pdfParecer(v: Valores, ids: { nota: number; laudo: number 
       ]),
       rodape: amostragem.length > 1 ? ["TOTAL", "", "", String(amostragem.reduce((s, l) => s + l.amostras, 0)), "", "", ""] : undefined,
       nota: "Amostra distribuída entre os tamanhos pela participação de cada um no lote (decimais desprezados, mínimo 1). Ac: aceita com até esse número de peças com defeito; Re: rejeita a partir desse número.",
+    });
+  }
+
+  if (itens.length) {
+    // resultado da perícia item a item, com a observação/justificativa do perito
+    const rep = itens.filter((i) => i.resultado === "Reprovado").length;
+    secao(c, `Resultado por item: ${!rep ? "todos aprovados" : rep === itens.length ? "todos reprovados" : `reprovação parcial (${rep} de ${itens.length} reprovado${rep > 1 ? "s" : ""})`}`, 80);
+    tabela(c, {
+      titulo: "",
+      colunas: [{ titulo: "ITEM", cm: 1, alinhar: "centro" }, { titulo: "DESCRIÇÃO", cm: 6.4 }, { titulo: "QTD.", cm: 2, alinhar: "dir" },
+        { titulo: "RESULTADO", cm: 2.2, alinhar: "centro" }, { titulo: "OBSERVAÇÃO / JUSTIFICATIVA DO PERITO", cm: 6.4 }],
+      linhas: itens.map((i) => [String(i.n), i.descricao, `${i.qtd.toLocaleString("pt-BR", { maximumFractionDigits: 3 })} ${i.un}`.trim(),
+        i.resultado === "Reprovado" ? "REPROVADO" : "APROVADO", i.obs.trim() || "—"]),
+      nota: rep && rep < itens.length ? "Reprovação parcial: os itens aprovados seguem no trâmite (NF parcial) e os itens reprovados ficam aguardando a retirada pelo fornecedor." : undefined,
     });
   }
 

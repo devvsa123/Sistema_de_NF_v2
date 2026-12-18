@@ -6,7 +6,7 @@ import { exigirAdmin, exigirUsuario } from "@/lib/auth";
 import { etapasAtivas } from "@/lib/fluxo";
 import { obterNota } from "@/lib/notas";
 import {
-  analisarModelo, camposFixos, CHAVE_VALIDA, emitirLaudo, podeEmitirLaudo, restaurarModeloPadrao, salvarCamposFixos, salvarModelo, validarDados,
+  analisarModelo, camposFixos, CHAVE_VALIDA, emitirLaudo, nfDoLaudo, podeEmitirLaudo, restaurarModeloPadrao, salvarCamposFixos, salvarModelo, validarDados,
   type CampoFixo, type DadosLaudo,
 } from "@/lib/laudo";
 import type { Estado } from "@/components/FormAcao";
@@ -26,6 +26,13 @@ export async function acaoEmitirLaudo(_: Estado, f: FormData): Promise<Estado> {
     resultado_laboratorial: campo(f, "resultado_laboratorial"), numero_oficio: campo(f, "numero_oficio"), data_envio: campo(f, "data_envio"),
     data_recebimento: campo(f, "data_recebimento"), obs_laboratorial: campo(f, "obs_laboratorial"),
   };
+  // resultado por item: os itens vêm da própria NF (o formulário só manda a decisão e a observação de cada um)
+  const itensNF = (await nfDoLaudo(id))?.itens ?? [];
+  if (itensNF.length)
+    d.itens = itensNF.map((i) => ({
+      n: i.n, descricao: i.descricao, qtd: Number(i.qtd) || 0, un: i.un,
+      resultado: f.get(`item_res_${i.n}`) === "Reprovado" ? "Reprovado" : "Aprovado", obs: campo(f, `item_obs_${i.n}`).slice(0, 1000),
+    }));
   const erro = validarDados(d);
   if (erro) return { erro };
   let laudo: number;

@@ -29,6 +29,9 @@ export const MARCADORES: { chave: string; descricao: string; origem: "NF" | "Per
   { chave: "data_envio", descricao: "Data de envio ao laboratório", origem: "Perito" },
   { chave: "data_recebimento", descricao: "Data de recebimento do laboratório", origem: "Perito" },
   { chave: "obs_laboratorial", descricao: "Observações da perícia laboratorial", origem: "Perito" },
+  { chave: "resultado_itens", descricao: "Resumo do resultado por item (ex.: Reprovação parcial: 1 de 3 itens reprovados)", origem: "Perito" },
+  { chave: "itens_aprovados", descricao: "Itens aprovados, com a observação do perito", origem: "Perito" },
+  { chave: "itens_reprovados", descricao: "Itens reprovados, com a justificativa do perito", origem: "Perito" },
 ];
 
 /** Marcadores do modelo do sistema antigo (@#...), aceitos para quem enviar aquele arquivo. */
@@ -99,7 +102,11 @@ export function podeEmitirLaudo(u: Usuario, etapas: Etapa[]) {
   return u.papel === "interno" && etapasDoUsuario(u, etapas).some((e) => e.emite_laudo);
 }
 
+/** Resultado da perícia de cada item da NF (o perito aprova ou reprova item a item, com a observação/justificativa). */
+export type ResultadoItem = { n: number; descricao: string; qtd: number; un: string; resultado: "Aprovado" | "Reprovado"; obs: string };
+
 export type DadosLaudo = {
+  itens?: ResultadoItem[];
   protocolo?: string; lote?: string; fabricacao?: string; resultado_visual: string; medidas: string; medidas_explicacao: string;
   obs_visual: string; resultado_laboratorial: string; numero_oficio: string; data_envio: string; data_recebimento: string; obs_laboratorial: string;
 };
@@ -113,7 +120,28 @@ export function validarDados(d: DadosLaudo): string | null {
   if (d.medidas !== "Sim" && d.medidas !== "Não") return "Informe se as medidas estão de acordo.";
   if (d.medidas === "Não" && !d.medidas_explicacao.trim()) return "Explique por que as medidas não estão de acordo.";
   if (d.obs_visual.length > 3000 || d.obs_laboratorial.length > 3000) return "As observações têm no máximo 3.000 caracteres.";
+  if (d.itens?.length) {
+    const rep = d.itens.filter((i) => i.resultado === "Reprovado");
+    const semJust = rep.filter((i) => !i.obs.trim());
+    if (semJust.length) return `Escreva a justificativa do item ${semJust.map((i) => i.n).join(", ")} (reprovado).`;
+    const reprovadoGeral = d.resultado_visual === "Reprovado" || d.resultado_laboratorial === "Reprovado";
+    if (rep.length && !reprovadoGeral) return "Há item reprovado: marque o resultado da perícia visual ou da laboratorial como Reprovado.";
+    if (!rep.length && reprovadoGeral) return "O resultado está como Reprovado: marque quais itens foram reprovados (em Resultado por item).";
+  }
   return null;
+}
+
+/** Resumo e listas do resultado por item (para o parecer, o histórico e o modelo .docx). */
+export function resumoItens(itens: ResultadoItem[] | undefined) {
+  if (!itens?.length) return { resumo: "", aprovados: "", reprovados: "", parcial: false, todosReprovados: false };
+  const rep = itens.filter((i) => i.resultado === "Reprovado"), apr = itens.filter((i) => i.resultado !== "Reprovado");
+  const linha = (i: ResultadoItem) => `Item ${i.n} – ${i.descricao} (${i.qtd.toLocaleString("pt-BR")} ${i.un})${i.obs.trim() ? `: ${i.obs.trim()}` : ""}`;
+  const parcial = rep.length > 0 && apr.length > 0;
+  return {
+    resumo: !rep.length ? `Todos os ${itens.length} item(ns) aprovados` : !apr.length ? `Todos os ${itens.length} item(ns) reprovados`
+      : `Reprovação parcial: ${rep.length} de ${itens.length} item(ns) reprovado(s)`,
+    aprovados: apr.map(linha).join("\n"), reprovados: rep.map(linha).join("\n"), parcial, todosReprovados: !apr.length,
+  };
 }
 
 /** Dados da NF usados no laudo. */
@@ -153,6 +181,7 @@ export async function emitirLaudo(u: Usuario, notaId: number, d: DadosLaudo) {
     resultado_laboratorial: d.resultado_laboratorial,
     numero_oficio: naoSeAplica(d.numero_oficio), data_envio: naoSeAplica(dataBR(d.data_envio)), data_recebimento: naoSeAplica(dataBR(d.data_recebimento)),
     obs_laboratorial: d.obs_laboratorial.trim(),
+    ...(() => { const r = resumoItens(d.itens); return { resultado_itens: r.resumo, itens_aprovados: r.aprovados, itens_reprovados: r.reprovados }; })(),
     ...Object.fromEntries(fixos.map((f) => [f.chave, f.valor])),
   };
   // amostragem da perícia (Tabela 1 da norma) no momento da emissão: vai no PDF e fica guardada com o laudo
@@ -163,7 +192,7 @@ export async function emitirLaudo(u: Usuario, notaId: number, d: DadosLaudo) {
     const [l] = await tx`insert into laudos (nota_id, numero, ano, protocolo, dados, criado_por, criado_por_nome) values (${notaId}, ${numero}, ${ano}, ${valores.protocolo},
                           ${tx.json({ formulario: d, valores, amostragem } as never)}, ${u.id}, ${u.nome}) returning id`;
     await tx`insert into eventos (nota_id, tipo, usuario_id, usuario_nome, texto)
-             values (${notaId}, 'laudo', ${u.id}, ${u.nome}, ${`Parecer da Divisão Técnica nº ${numeroParecer} emitido · visual: ${d.resultado_visual} · laboratorial: ${d.resultado_laboratorial}`})`;
+             values (${notaId}, 'laudo', ${u.id}, ${u.nome}, ${`Parecer da Divisão Técnica nº ${numeroParecer} emitido · visual: ${d.resultado_visual} · laboratorial: ${d.resultado_laboratorial}${valores.resultado_itens ? ` · ${valores.resultado_itens}${valores.itens_reprovados ? `. Reprovados: ${valores.itens_reprovados.replace(/\n/g, "; ")}` : ""}` : ""}`})`;
     return l.id as number;
   });
   await anexarParecer(u, notaId, laudoId, valores, d, amostragem);
@@ -177,12 +206,12 @@ export async function emitirLaudo(u: Usuario, notaId: number, d: DadosLaudo) {
 async function anexarParecer(u: Usuario, notaId: number, laudoId: number, valores: Record<string, string>, d: DadosLaudo, amostragem: AmostraParecer[] = []) {
   const { pdfParecer } = await import("./pdf-recebimento");
   const { enviarDocumento } = await import("./documentos");
-  const reprovada = d.resultado_visual === "Reprovado" || d.resultado_laboratorial === "Reprovado";
+  const reprovada = d.resultado_visual === "Reprovado" || d.resultado_laboratorial === "Reprovado" || !!d.itens?.some((i) => i.resultado === "Reprovado");
   await sql`update notas set indicacao_reprovacao = ${reprovada ? "pericia" : null} where id = ${notaId}`;
   // pareceres anteriores desta NF (inclusive versões já assinadas) saem da lista; ficam guardados
   const anteriores = await sql`select d.id as documento_id from documentos d join tipos_documento t on t.id = d.tipo_id
                                where d.nota_id = ${notaId} and d.removido_em is null and t.nome = 'Parecer da Divisão Técnica'`;
-  const bytes = await pdfParecer(valores, { nota: notaId, laudo: laudoId }, amostragem);
+  const bytes = await pdfParecer(valores, { nota: notaId, laudo: laudoId }, amostragem, d.itens ?? []);
   const nome = `Parecer-${(valores.protocolo || String(laudoId)).replace(/[^\w]/g, "-")}-NF${String(valores.numero_nf).replace(/\W/g, "")}.pdf`;
   const r = await enviarDocumento(u, notaId, 0, new File([Buffer.from(bytes)], nome, { type: "application/pdf" }), { semAssinatura: true });
   await sql`update laudos set documento_id = ${r.id} where id = ${laudoId}`;
@@ -214,6 +243,8 @@ export async function exemploDoModelo() {
     chave_acesso: "33260000000000000100550010000123451000000000", data_pericia: data(new Date()), data_emissao_laudo: data(new Date()), perito: "Nome do Perito",
     protocolo: "001/2026", lote: "LOTE 01", fabricacao: "10/2026", resultado_visual: "Aprovado", medidas: "Sim", obs_visual: "Observação de exemplo da perícia visual.",
     resultado_laboratorial: "Não se aplica", numero_oficio: "Não se aplica", data_envio: "Não se aplica", data_recebimento: "Não se aplica", obs_laboratorial: "",
+    resultado_itens: "Reprovação parcial: 1 de 2 item(ns) reprovado(s)", itens_aprovados: "Item 1 – CAMISA EXEMPLO (100 UN)",
+    itens_reprovados: "Item 2 – CALÇA EXEMPLO (50 UN): costura fora da especificação",
     ...Object.fromEntries(fixos.map((f) => [f.chave, f.valor])),
   };
   return preencherDocx(arquivo, comLegado(exemplo));
