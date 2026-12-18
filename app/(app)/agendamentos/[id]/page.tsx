@@ -10,6 +10,7 @@ import { SeloAgendamento } from "@/components/SeloAgendamento";
 import { FormAcao } from "@/components/FormAcao";
 import { EnviarPdfAgendamento } from "@/components/EnviarPdfAgendamento";
 import { AnaliseAgendamento, ChegadaAgendamento } from "@/components/AgendamentoAcoes";
+import { textoVolumes, volumesConfirmadosPorDia, volumesDoAgendamento } from "@/lib/volumes-agenda";
 import { ChatAgendamento } from "@/components/ChatAgendamento";
 import { sugestoesDoAgendamento } from "@/lib/respostas";
 import { SemLaudo } from "@/components/SemLaudo";
@@ -76,6 +77,25 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
       rotulo: `${diaFmt(d.data)} · ${j.inicio}–${j.fim} · ${j.ocupadas}/${j.capacidade} fornecedor(es)${j.bloqueio ? " · horário bloqueado (encaixe)" : j.reservada ? " · vaga reservada para este fornecedor" : j.minha ? " · já tem entrega deste fornecedor" : j.livres > 0 ? "" : " · lotado (encaixe)"}${d.exclusivoDe ? ` · dia exclusivo de ${d.exclusivoDe}` : ""}`,
     })));
     if (atual && !opcoesAnalise.some((o) => o.valor === atual)) opcoesAnalise.unshift({ valor: atual, rotulo: `${diaFmt(a.data ?? "")} · ${a.inicio}–${a.fim} (pedido)` });
+  }
+  // carga de cada dia: volumes das NF já confirmadas (sem esta), para decidir se dá para autorizar mais uma
+  const cargas: Record<string, { dia: string; janela: string; comEsta: string }> = {};
+  let volumesEsta = "";
+  if (opcoesAnalise.length) {
+    const datas = opcoesAnalise.map((o) => o.valor.split("|")[0]).sort();
+    const [porDia, esta] = await Promise.all([volumesConfirmadosPorDia(datas[0], datas[datas.length - 1], a.id), volumesDoAgendamento(a.id)]);
+    volumesEsta = esta ? `${esta.n.toLocaleString("pt-BR")}${esta.parcial ? "+" : ""} vol. (${esta.fonte})` : "volumes não informados";
+    for (const o of opcoesAnalise) {
+      const [data, jid] = o.valor.split("|");
+      const d = porDia.get(data);
+      const j = d?.porJanela[Number(jid)];
+      const total = (d?.volumes ?? 0) + (esta?.n ?? 0);
+      cargas[o.valor] = {
+        dia: textoVolumes(d), janela: textoVolumes(j),
+        comEsta: `${total.toLocaleString("pt-BR")}${(d?.semInfo || !esta || esta.parcial) ? "+" : ""} vol. em ${(d?.nfs ?? 0) + 1} NF`,
+      };
+      if (d) o.rotulo += ` · 📦 ${textoVolumes(d, true)} no dia`;
+    }
   }
   // etiquetas: no rascunho e nos ajustes só contam as aprovadas pelo verificador automático (as antigas precisam ser reenviadas)
   const etiquetasOk = !!arquivo("etiquetas") && (!["rascunho", "ajustes"].includes(a.status) || !!arquivo("etiquetas")?.verificacao?.ok);
@@ -270,7 +290,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
             <div className="cartao border-l-4 border-l-amber-500 p-5">
               <h2 className="text-[15px] font-semibold text-slate-900">Conferência prévia do Depósito</h2>
               <p className="mb-3 mt-0.5 text-xs text-slate-500">Abra a NF, o laudo e as etiquetas, marque o que está conforme e confirme a data, ou peça ajustes (o fornecedor corrige e reenvia). Dúvidas: use a conversa.</p>
-              <AnaliseAgendamento id={a.id} semLaudo={a.sem_laudo} inicial={{ nf_ok: a.nf_ok, laudo_ok: a.laudo_ok, etiquetas_ok: a.etiquetas_ok }} janelas={opcoesAnalise} atual={atual || opcoesAnalise[0]?.valor || ""} />
+              <AnaliseAgendamento id={a.id} semLaudo={a.sem_laudo} inicial={{ nf_ok: a.nf_ok, laudo_ok: a.laudo_ok, etiquetas_ok: a.etiquetas_ok }} janelas={opcoesAnalise} atual={atual || opcoesAnalise[0]?.valor || ""} cargas={cargas} volumesEsta={volumesEsta} />
             </div>
           )}
 

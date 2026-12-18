@@ -7,8 +7,9 @@ import { acaoAnalisarAgendamento, acaoNaoCompareceu, acaoRegistrarChegadas } fro
 type Opcao = { valor: string; rotulo: string };
 
 /** Conferência prévia do Depósito: NF, laudo e etiquetas; confirma a data, pede ajustes ou recusa. */
-export function AnaliseAgendamento({ id, inicial, janelas, atual, semLaudo = false }: {
+export function AnaliseAgendamento({ id, inicial, janelas, atual, semLaudo = false, cargas = {}, volumesEsta = "" }: {
   semLaudo?: boolean; id: number; inicial: { nf_ok: boolean | null; laudo_ok: boolean | null; etiquetas_ok: boolean | null }; janelas: Opcao[]; atual: string;
+  cargas?: Record<string, { dia: string; janela: string; comEsta: string }>; volumesEsta?: string;
 }) {
   const [marcas, setMarcas] = useState({ nf_ok: !!inicial.nf_ok, laudo_ok: !!inicial.laudo_ok, etiquetas_ok: !!inicial.etiquetas_ok });
   const [motivo, setMotivo] = useState("");
@@ -50,6 +51,13 @@ export function AnaliseAgendamento({ id, inicial, janelas, atual, semLaudo = fal
             {janelas.map((j) => <option key={j.valor} value={j.valor}>{j.rotulo}</option>)}
           </select>
         </label>
+        {cargas[janela] && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-sm text-slate-700 md:col-span-2 md:order-last">
+            <p className="font-semibold text-emerald-900">📦 Volumes já confirmados para {janelas.find((j) => j.valor === janela)?.rotulo.split(" · ")[0]}</p>
+            <p>No dia: <strong>{cargas[janela].dia}</strong> · neste horário: <strong>{cargas[janela].janela}</strong></p>
+            <p>Esta NF: <strong>{volumesEsta}</strong> → o dia fica com <strong>{cargas[janela].comEsta}</strong> se você confirmar.</p>
+          </div>
+        )}
         <label className="block"><span className="rotulo">Mensagem ao fornecedor (obrigatória para pedir ajustes ou recusar)</span>
           <input className="campo" maxLength={1000} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: etiqueta sem GTIN; laudo vencido; OC sem aceite" />
         </label>

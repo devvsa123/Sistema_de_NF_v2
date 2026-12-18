@@ -4,6 +4,7 @@ import { exigirUsuario } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import { agenda, fornecedoresParaReserva, podeAnalisarAgendamento, type Agendamento, type DiaAgenda } from "@/lib/agendamento";
 import { cnpj as fmtCnpj } from "@/lib/format";
+import { textoVolumes, volumesConfirmadosPorDia, type VolumesDia } from "@/lib/volumes-agenda";
 import { Cabecalho, Voltar } from "@/components/ui";
 import { FormAcao } from "@/components/FormAcao";
 import { acaoBloquearDia, acaoBloquearHorario, acaoCancelarReserva, acaoDesbloquearDia, acaoDesbloquearHorario, acaoReservarVaga } from "@/app/acoes/agendamento";
@@ -21,8 +22,8 @@ const periodo = (inicio: string) => (inicio < "12:00" ? "Manhã" : "Tarde");
 type Entrega = Pick<Agendamento, "id" | "codigo" | "empresa_nome" | "numero_nf" | "status" | "inicio"> & { dia: string; janela_id: number | null };
 
 /** Painel do dia escolhido: bloquear/desbloquear e reservar vaga para um fornecedor. */
-function PainelDia({ d, entregas, mes, hoje, fornecedores }: {
-  d: DiaAgenda; entregas: Entrega[]; mes: string; hoje: string; fornecedores: { cnpj: string; nome: string; login: boolean }[];
+function PainelDia({ d, entregas, mes, hoje, fornecedores, vol }: {
+  d: DiaAgenda; entregas: Entrega[]; mes: string; hoje: string; fornecedores: { cnpj: string; nome: string; login: boolean }[]; vol?: VolumesDia;
 }) {
   const semana = SEMANA_LONGA[new Date(`${d.data}T12:00:00Z`).getUTCDay()];
   const passado = d.data < hoje;
@@ -34,6 +35,7 @@ function PainelDia({ d, entregas, mes, hoje, fornecedores }: {
           <h2 className="text-lg font-semibold text-slate-900">{br(d.data)} <span className="font-normal text-slate-500">· {semana}</span></h2>
           {d.bloqueio && <p className="mt-0.5 text-sm font-semibold text-red-700">Dia bloqueado: {d.bloqueio}</p>}
           {d.exclusivoDe && <p className="mt-0.5 text-sm font-semibold text-violet-800">Dia exclusivo de {d.exclusivoDe}</p>}
+          <p className="mt-1 text-sm text-slate-700">📦 Confirmadas no dia: <strong>{textoVolumes(vol)}</strong></p>
         </div>
         <Link href={`/agendamentos/calendario?mes=${mes}`} className="botao-sec h-9 text-sm">Fechar</Link>
       </div>
@@ -51,6 +53,7 @@ function PainelDia({ d, entregas, mes, hoje, fornecedores }: {
                   {j.bloqueio ? <span className="text-xs text-red-700">Horário bloqueado</span>
                     : <span className={`text-xs ${j.ocupadas >= j.capacidade ? "text-red-700" : "text-slate-500"}`}>{j.ocupadas}/{j.capacidade} fornecedor(es)</span>}
                 </p>
+                {vol?.porJanela[j.id] && <p className="mt-0.5 text-xs text-emerald-800">📦 Confirmadas: {textoVolumes(vol.porJanela[j.id])}</p>}
                 {j.bloqueio && <p className="mt-1 text-xs text-red-700">Motivo: {j.bloqueio}. Ninguém novo agenda neste horário.</p>}
                 <ul className="mt-2 space-y-1">
                   {!j.bloqueio && lista.length === 0 && res.length === 0 && <li className="text-xs text-slate-400">Vaga livre.</li>}
@@ -154,13 +157,14 @@ export default async function Calendario({ searchParams }: PageProps<"/agendamen
   const ultimo = new Date(Date.UTC(ano, m, 0)).toISOString().slice(0, 10);
   const gere = await podeAnalisarAgendamento(u);
   const escolhido = gere && typeof sp.dia === "string" && sp.dia.startsWith(mes) && /^\d{4}-\d{2}-\d{2}$/.test(sp.dia) ? sp.dia : null;
-  const [dias, entregas, fornecedores] = await Promise.all([
+  const [dias, entregas, fornecedores, volumes] = await Promise.all([
     agenda(primeiro, ultimo),
     sql<Entrega[]>`
       select id, codigo, empresa_nome, numero_nf, status, to_char(inicio, 'HH24:MI') as inicio, to_char(data, 'YYYY-MM-DD') as dia, janela_id
       from agendamentos where data between ${primeiro}::date and ${ultimo}::date and status in ('solicitado', 'ajustes', 'confirmado', 'recebido', 'nao_compareceu')
       order by data, inicio, id`,
     escolhido ? fornecedoresParaReserva() : Promise.resolve([]),
+    volumesConfirmadosPorDia(primeiro, ultimo),
   ]);
   const outro = (n: number) => { const d = new Date(Date.UTC(ano, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
   const vazios = new Date(`${primeiro}T12:00:00Z`).getUTCDay();
@@ -169,7 +173,7 @@ export default async function Calendario({ searchParams }: PageProps<"/agendamen
   return (
     <div className="space-y-4">
       <Voltar href="/agendamentos">Agendamentos</Voltar>
-      <Cabecalho titulo={`Calendário de entregas · ${MESES[m - 1]} de ${ano}`} descricao={<>Entregas por dia. A vaga é por fornecedor (cada um entrega quantas NF quiser no seu horário): o número mostra os fornecedores do dia e o limite. Cores: amarelo a conferir, laranja ajustes pedidos, verde confirmada, azul recebida, vermelho não compareceu, <span className="rounded border border-dashed border-violet-400 bg-violet-50 px-1 text-violet-900">tracejado roxo</span> vaga reservada aguardando a NF.{gere && <> <strong>Toque no dia</strong> para bloquear ou reservar uma vaga para um fornecedor.</>}</>}>
+      <Cabecalho titulo={`Calendário de entregas · ${MESES[m - 1]} de ${ano}`} descricao={<>Entregas por dia. A vaga é por fornecedor (cada um entrega quantas NF quiser no seu horário): o número mostra os fornecedores do dia e o limite. Cores: amarelo a conferir, laranja ajustes pedidos, verde confirmada, azul recebida, vermelho não compareceu, <span className="rounded border border-dashed border-violet-400 bg-violet-50 px-1 text-violet-900">tracejado roxo</span> vaga reservada aguardando a NF. 📦 é o total de volumes (caixas) das NF já confirmadas no dia.{gere && <> <strong>Toque no dia</strong> para bloquear ou reservar uma vaga para um fornecedor.</>}</>}>
         <div className="flex gap-2">
           <Link href={`/agendamentos/calendario?mes=${outro(-1)}`} className="botao-sec">← Anterior</Link>
           <Link href="/agendamentos/calendario" className="botao-sec">Hoje</Link>
@@ -177,7 +181,7 @@ export default async function Calendario({ searchParams }: PageProps<"/agendamen
         </div>
       </Cabecalho>
 
-      {diaEscolhido && <PainelDia d={diaEscolhido} entregas={entregas.filter((e) => e.dia === diaEscolhido.data)} mes={mes} hoje={hoje} fornecedores={fornecedores} />}
+      {diaEscolhido && <PainelDia d={diaEscolhido} entregas={entregas.filter((e) => e.dia === diaEscolhido.data)} mes={mes} hoje={hoje} fornecedores={fornecedores} vol={volumes.get(diaEscolhido.data)} />}
 
       <div className="cartao overflow-x-auto p-2">
         <div className="grid min-w-[760px] grid-cols-7 gap-1">
@@ -189,6 +193,7 @@ export default async function Calendario({ searchParams }: PageProps<"/agendamen
             const cap = d.janelas.filter((j) => !j.bloqueio).reduce((s, j) => s + j.capacidade, 0);
             const horariosBloq = d.janelas.filter((j) => j.bloqueio);
             const ocup = d.janelas.reduce((s, j) => s + j.ocupadas, 0);
+            const vol = volumes.get(d.data);
             const classe = `block min-h-28 rounded-lg border p-1.5 ${d.data === escolhido ? "border-marinha ring-2 ring-marinha/40" : d.data === hoje ? "border-marinha ring-2 ring-marinha/20" : "border-slate-200"} ${d.bloqueio || !cap ? "bg-slate-50" : "bg-white"}`;
             const conteudo = (
               <>
@@ -197,6 +202,7 @@ export default async function Calendario({ searchParams }: PageProps<"/agendamen
                   {d.bloqueio ? <span className="truncate text-[10px] font-semibold text-red-700" title={d.bloqueio}>{d.bloqueio}</span>
                     : cap ? <span className={`text-[10px] font-semibold ${ocup >= cap ? "text-red-700" : "text-slate-500"}`} title="Fornecedores com entrega (ou vaga reservada) no dia / limite de fornecedores">{ocup}/{cap} forn.</span> : null}
                 </div>
+                {vol && <p className="mt-0.5 truncate rounded bg-emerald-50 px-1 text-[11px] font-semibold text-emerald-800" title={`Confirmadas no dia: ${textoVolumes(vol)}`}>📦 {textoVolumes(vol, true)} · {vol.nfs} NF</p>}
                 {!d.bloqueio && horariosBloq.length > 0 && <p className="mt-0.5 truncate text-[10px] font-semibold text-red-700" title={horariosBloq.map((j) => `${j.inicio}–${j.fim}: ${j.bloqueio}`).join("\n")}>Sem {horariosBloq.map((j) => periodo(j.inicio).toLowerCase()).join(" e ")}</p>}
                 {d.exclusivoDe && <p className="mt-0.5 truncate text-[10px] font-semibold text-violet-800" title={`Dia exclusivo de ${d.exclusivoDe}`}>Exclusivo · {d.exclusivoDe}</p>}
                 <ul className="mt-1 space-y-0.5">
