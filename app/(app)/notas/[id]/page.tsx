@@ -267,6 +267,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
         </ol>
         </div>
         {u.papel === "admin" && <FormAjusteCaminho notaId={nota.id} extras={[
+          ...(nota.status === "em_tramite" ? [{ valor: "nao_recebida", nome: "Não recebida (volta a Aguardando entrega)" }] : []),
           ...(nota.status !== "retirada" ? [{ valor: "retirada", nome: "Retirada pelo fornecedor" }] : []),
           ...(nota.status !== "arquivada" ? [{ valor: "arquivada", nome: "Arquivada" }] : []),
         ]} />}

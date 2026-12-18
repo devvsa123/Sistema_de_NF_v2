@@ -252,6 +252,19 @@ export async function ajustarComoAdmin(u: Usuario, notaId: number, destino: stri
     } else if (["finalizada", "retirada", "arquivada"].includes(destino)) {
       await tx`update notas set status = ${destino}, etapa_desde = now(), concluida_em = now() where id = ${notaId}`;
       await registrarEvento(tx, { nota_id: notaId, tipo: "ajuste", movimento: true, de_nome: de, para_status: destino, para_nome: NOME_STATUS_FINAL[destino], usuario: u, texto: motivo });
+    } else if (destino === "nao_recebida") {
+      // recebimento confirmado por engano: a NF volta a "Aguardando entrega" e o agendamento volta a "Confirmado"
+      if (nota.status !== "em_tramite") throw new Error("Só uma NF em trâmite pode voltar para “Aguardando entrega”.");
+      const [ag] = await tx`select id, codigo, data from agendamentos where nota_id = ${notaId} and status = 'recebido' order by id desc limit 1`;
+      await tx`update notas set status = 'aguardando_entrega', etapa_id = null, etapa_desde = now(), concluida_em = null,
+                 previsao_entrega = ${ag?.data ?? null} where id = ${notaId}`;
+      await registrarEvento(tx, { nota_id: notaId, tipo: "ajuste", movimento: true, de_nome: de, para_status: "aguardando_entrega", para_nome: "Aguardando entrega", usuario: u,
+        texto: `Recebimento desfeito pelo administrador geral (material não recebido)${ag ? ` · agendamento ${ag.codigo} voltou para Confirmado` : ""}: ${motivo.trim()}` });
+      if (ag) {
+        await tx`update agendamentos set status = 'confirmado', recebido_em = null, recebido_por = null, atualizado_em = now() where id = ${ag.id}`;
+        await tx`insert into agendamento_eventos (agendamento_id, usuario_nome, fornecedor, texto)
+                 values (${ag.id}, ${u.nome}, false, ${`Recebimento desfeito pelo administrador geral (material não recebido): ${motivo.trim()}`})`;
+      }
     } else throw new Error("Destino inválido.");
   });
 }

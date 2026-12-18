@@ -499,6 +499,7 @@ export default async function Manual() {
         </Lista>
         <p className="mt-3 font-semibold text-slate-900">Ajuste do administrador</p>
         <p>Na página da NF, no <B>Caminho da tramitação</B>, o administrador geral clica na etapa para onde a NF deve ir (ou em Finalizada, Retirada pelo fornecedor ou Arquivada, logo abaixo do caminho), escreve a justificativa e confirma em <B>Mover para…</B>. Serve para corrigir erros e acelerar NF; a justificativa é obrigatória e fica no histórico.</p>
+        <p className="mt-2"><B>Recebimento confirmado por engano</B>: se a chegada foi confirmada mas o material não foi recebido, clique em <B>Não recebida (volta a Aguardando entrega)</B> (só aparece para NF em trâmite). A NF sai da tramitação e volta para <B>Aguardando entrega</B>, e o agendamento dela volta para <B>Confirmado</B>; os documentos continuam na NF. Depois, quando o material chegar, confirme a chegada de novo no Pré-Recebimento; se não vier, marque <B>Não compareceu</B> ou cancele o agendamento. Só o administrador geral faz esse ajuste, e ele fica no histórico da NF e do agendamento.</p>
         <p className="mt-3 font-semibold text-slate-900">Importar planilha</p>
         <p>Importa usuários e notas da planilha do sistema antigo. Pode ser repetida sem duplicar registros.</p>
       </>,

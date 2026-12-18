@@ -639,10 +639,11 @@ export async function registrarChegada(u: Usuario, id: number) {
   const arqs = await sql<{ id: number; tipo: TipoArquivo; nome: string }[]>`select id, tipo, nome from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null`;
   const bytesDe = async (t: TipoArquivo) => { const f = arqs.find((x) => x.tipo === t); const r = f ? await arquivoDoAgendamento(u, f.id) : null; return f && r ? { nome: f.nome, bytes: r.bytes } : null; };
   const nfArq = await bytesDe("nf");
-  if (!nfArq) throw new Error(`Entrega ${a.codigo}: o PDF da NF não está no agendamento.`);
+  const [docsNaNota] = a.nota_id ? await sql`select count(*)::int as n from documentos where nota_id = ${a.nota_id}` : [];
+  if (!nfArq && !docsNaNota?.n) throw new Error(`Entrega ${a.codigo}: o PDF da NF não está no agendamento.`);
   // com o XML autorizado, a NF é cadastrada pelo XML (dados completos e o XML guardado na NF)
   const xmlArq = await bytesDe("xml");
-  const doc = xmlArq ? { tipo: "xml" as const, conteudo: Buffer.from(xmlArq.bytes).toString("utf8").replace(/^\uFEFF/, "") } : { tipo: "pdf" as const, conteudo: Buffer.from(nfArq.bytes).toString("base64") };
+  const doc = xmlArq ? { tipo: "xml" as const, conteudo: Buffer.from(xmlArq.bytes).toString("utf8").replace(/^\uFEFF/, "") } : nfArq ? { tipo: "pdf" as const, conteudo: Buffer.from(nfArq.bytes).toString("base64") } : null;
   const obsChegada = `Entrega agendada (código ${a.codigo}) recebida no Pré-Recebimento${a.volumes ? ` · ${a.volumes} volume(s)` : ""}.`;
   let r: { id: number; anexado: boolean };
   const [aguardando] = a.nota_id ? await sql`select id from notas where id = ${a.nota_id} and status = 'aguardando_entrega'` : [];
@@ -656,6 +657,7 @@ export async function registrarChegada(u: Usuario, id: number) {
     });
     r = { id: a.nota_id!, anexado: false };
   } else {
+    if (!doc) throw new Error(`Entrega ${a.codigo}: o PDF da NF não está no agendamento.`);
     r = await cadastrarPorDocumento(u, doc, { oc: a.oc ?? undefined, autorizado: true, obs: obsChegada });
   }
   const tipos = await sql<{ id: number; nome: string }[]>`select id, nome from tipos_documento where ativo`;
