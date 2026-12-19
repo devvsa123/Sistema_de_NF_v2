@@ -44,7 +44,9 @@ function Passo({ n, feito, titulo, children }: { n: number; feito: boolean; titu
 
 function Arquivo({ f }: { f: ArquivoAg }) {
   return f.excluido_em
-    ? <span className="text-sm font-medium text-slate-700" title="Depois da chegada, o arquivo fica nos documentos da NF">{f.nome} <span className="text-xs font-normal text-slate-500">(está nos documentos da NF)</span></span>
+    ? f.tipo === "etiquetas"
+      ? <span className="text-sm font-medium text-slate-700" title="Conferidas na confirmação do agendamento; o PDF não fica guardado">{f.nome} <span className="text-xs font-normal text-slate-500">(conferidas; o PDF não fica guardado)</span></span>
+      : <span className="text-sm font-medium text-slate-700" title="Depois da chegada, o arquivo fica nos documentos da NF">{f.nome} <span className="text-xs font-normal text-slate-500">(está nos documentos da NF)</span></span>
     : <a href={`/api/agendamentos/arquivos/${f.id}`} target="_blank" rel="noopener" className="text-sm font-medium text-marinha hover:underline">📄 {f.nome} <span className="text-xs font-normal text-slate-500">({tamanho(f.tamanho)})</span></a>;
 }
 
@@ -59,6 +61,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
   const aberto = ["rascunho", "solicitado", "ajustes", "confirmado"].includes(a.status);
   const editavel = fornecedor && aberto;
   const arquivo = (t: TipoArquivo) => a.arquivos.find((f) => f.tipo === t);
+  const arquivosDe = (t: TipoArquivo) => a.arquivos.filter((f) => f.tipo === t).sort((x, y) => x.id - y.id);
   const itens = a.itens ?? [];
   const hoje = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
@@ -98,7 +101,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
     }
   }
   // etiquetas: no rascunho e nos ajustes só contam as aprovadas pelo verificador automático (as antigas precisam ser reenviadas)
-  const etiquetasOk = !!arquivo("etiquetas") && (!["rascunho", "ajustes"].includes(a.status) || !!arquivo("etiquetas")?.verificacao?.ok);
+  const etiquetasOk = !!arquivo("etiquetas") && (!["rascunho", "ajustes"].includes(a.status) || !!arquivosDe("etiquetas").find((x) => x.verificacao)?.verificacao?.ok);
   const docsOk = (a.sem_laudo || !!arquivo("laudo")) && etiquetasOk;
   const exigidos = termosExigidos(a.sem_laudo);
   const total = mensagens?.length ?? 0;
@@ -201,28 +204,31 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
           {/* 2. laudo e etiquetas */}
           <Passo n={2} feito={docsOk} titulo={a.sem_laudo ? "Etiquetas GS1 (entrega sem laudo laboratorial)" : "Laudo laboratorial e etiquetas GS1"}>
             <p className="text-xs text-slate-500">
-              {a.sem_laudo ? "" : `Laudo emitido nos últimos ${cfg.laudoMeses} meses (se o Termo de Referência não exige laudo, marque a opção abaixo do laudo). `}Etiquetas conforme os itens 4 e 5 do Manual de Embalagem e Acondicionamento (MAR 71000/522N), com as etiquetas dos itens e das caixas: ao enviar, a ferramenta lê os códigos GS1 DataMatrix e GS1-128 e só aceita etiquetas de acordo com o manual.
+              {a.sem_laudo ? "" : `Laudo emitido nos últimos ${cfg.laudoMeses} meses (se o Termo de Referência não exige laudo, marque a opção abaixo do laudo). `}Etiquetas conforme os itens 4 e 5 do Manual de Embalagem e Acondicionamento (MAR 71000/522N), com as etiquetas dos itens e das caixas: ao enviar, a ferramenta lê os códigos GS1 DataMatrix e GS1-128, confere cada etiqueta com os itens da NF (pelo NSN/PI e pelo GTIN) e só aceita etiquetas de acordo com o manual. O laudo e as etiquetas podem ir em mais de um PDF.
             </p>
             <div className="mt-3 grid gap-3 md:grid-cols-2">
               {(["laudo", "etiquetas"] as const).map((t) => {
                 const f = arquivo(t);
+                const lista = arquivosDe(t);
+                const verif = lista.find((x) => x.verificacao)?.verificacao;
                 const dispensado = t === "laudo" && a.sem_laudo;
                 return (
                   <div key={t} className={`rounded-lg border p-3 ${t === "etiquetas" ? "md:col-span-2" : ""} ${f || dispensado ? "border-emerald-200 bg-emerald-50/30" : "border-dashed border-slate-300"}`}>
                     <p className="text-sm font-semibold text-slate-800">{t === "laudo" ? "Laudo laboratorial (PDF)" : "Etiquetas GS1 (PDF)"} {(f || dispensado) && <span className="text-emerald-600">✔</span>}</p>
                     <div className="mt-1">{dispensado ? <p className="text-sm text-slate-700">Não exigido para esta entrega <span className="text-xs text-slate-500">(declarado pelo fornecedor)</span></p>
-                      : f ? <Arquivo f={f} /> : <p className="text-sm text-slate-500">Ainda não enviado.</p>}</div>
+                      : lista.length ? <ul className="space-y-0.5">{lista.map((x, i) => <li key={x.id}>{lista.length > 1 && <span className="mr-1 text-xs text-slate-500">{i + 1})</span>}<Arquivo f={x} /></li>)}</ul>
+                      : <p className="text-sm text-slate-500">Ainda não enviado.</p>}</div>
                     {t === "etiquetas" && f && (
                       <div className="mt-2 space-y-1">
-                        {f.verificacao ? <ResultadoEtiquetas r={f.verificacao} compacto={fornecedor} />
+                        {verif ? <ResultadoEtiquetas r={verif} compacto={fornecedor} />
                           : <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Enviadas antes do verificador automático{editavel ? ": envie o PDF de novo para a verificação." : "."}</p>}
-                        {analista && !f.excluido_em && <ReverificarEtiquetas agendamentoId={a.id} arquivoId={f.id} rotulo={f.verificacao ? "Verificar de novo" : "Verificar as etiquetas agora"} />}
+                        {analista && !f.excluido_em && <ReverificarEtiquetas agendamentoId={a.id} arquivoIds={lista.filter((x) => !x.excluido_em).map((x) => x.id)} rotulo={verif ? "Verificar de novo" : "Verificar as etiquetas agora"} />}
                       </div>
                     )}
                     {editavel && t === "laudo" && <SemLaudo id={a.id} inicial={a.sem_laudo} />}
                     {editavel && !dispensado && (
                       <div className="mt-2 border-t border-slate-100 pt-2">
-                        <EnviarPdfAgendamento id={a.id} tipo={t} rotulo={f ? "Trocar o arquivo" : "Escolher o PDF"} botao={f ? "Trocar" : "Enviar"} />
+                        <EnviarPdfAgendamento id={a.id} tipo={t} rotulo={f ? "Trocar o(s) arquivo(s)" : "Escolher o(s) PDF(s)"} botao={f ? "Trocar" : "Enviar"} />
                       </div>
                     )}
                   </div>
@@ -298,7 +304,7 @@ export default async function Agendamento({ params, searchParams }: PageProps<"/
           {recebedor && a.status === "confirmado" && (
             <div className="cartao border-l-4 border-l-emerald-500 p-5">
               <h2 className="text-[15px] font-semibold text-slate-900">Chegada da entrega</h2>
-              <p className="mb-3 mt-0.5 text-xs text-slate-500">Quando o fornecedor chegar: confirme a chegada. A NF sai de “Aguardando entrega” e vai para o Pré Recebimento, com a NF, o laudo e as etiquetas nos documentos.</p>
+              <p className="mb-3 mt-0.5 text-xs text-slate-500">Quando o fornecedor chegar: confirme a chegada. A NF sai de “Aguardando entrega” e vai para o Pré Recebimento, com a NF e o(s) laudo(s) nos documentos (as etiquetas já foram conferidas e não ficam guardadas).</p>
               <ChegadaAgendamento id={a.id} numero={a.numero_nf} />
             </div>
           )}

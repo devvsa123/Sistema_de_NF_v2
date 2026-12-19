@@ -9,19 +9,24 @@
  */
 
 /** Um código lido no PDF (o que o leitor de códigos devolve). */
-export type Leitura = { formato: string; simbologia: string; texto: string; pagina: number };
+export type Leitura = { formato: string; simbologia: string; texto: string; pagina: number; arquivo?: number }; // arquivo: nº do PDF quando são vários
 
 /** Dados que o agendamento traz para o cruzamento. */
 export type ContextoEtiquetas = {
   oc: string | null;
   hoje: string; // AAAA-MM-DD
-  itens: { n: number; descricao: string; gtins: string[]; lotes: { lote: string; fab: string | null }[] }[];
+  itens: {
+    n: number; descricao: string; gtins: string[]; lotes: { lote: string; fab: string | null }[];
+    pis?: string[];          // PI escrito na própria NF (código, descrição ou informações do item, ou o NSN completo)
+    pisProvaveis?: string[]; // PI pela correlação com o catálogo do estoque (confirmada ou de alta confiança)
+  }[];
   ssccUsados: { sscc: string; codigo: string }[]; // SSCC já usados em outros agendamentos (código do agendamento)
 };
 
 export type Etiqueta = {
   tipo: "material" | "logistica";
   pagina: number;
+  arquivo?: number;
   gtin?: string; nsn?: string; fab?: string; lote?: string; oc?: string; codemp?: string; qtd?: number; sscc?: string;
 };
 
@@ -33,7 +38,21 @@ export type ResultadoEtiquetas = {
   lineares: string[]; // SSCC lidos nos GS1-128
   resumo: string;
   verificadoEm: string;
+  arquivos?: string[]; // nomes dos PDFs verificados juntos (quando são vários)
+  cruzamento?: ItemCruzado[]; // itens da NF × etiquetas de item (pelo NSN/PI e pelo GTIN)
 };
+
+/** Um item da NF e as etiquetas de item que correspondem a ele. */
+export type ItemCruzado = {
+  n: number; descricao: string; pis: string[]; origem: "nf" | "catalogo" | null;
+  etiquetas: number; // etiquetas de item encontradas para o item
+  por: "pi" | "gtin" | null;
+  gtin: boolean; // a NF informa o GTIN do item
+};
+
+/** PI (NIIN brasileiro, começa com 19) dentro do NSN: 4 dígitos da classe + 9 do NIIN. */
+export const piDoNsn = (nsn?: string) => (nsn && /^\d{13}$/.test(nsn) && nsn.slice(4, 6) === "19" ? nsn.slice(4) : null);
+const local = (arquivo: number | undefined, pagina: number) => (arquivo ? `Arquivo ${arquivo}, página ${pagina}` : `Página ${pagina}`);
 
 const GS = "\u001d";
 /** Identificadores de aplicação (AI) usados: tamanho fixo (n) ou variável (até max). */
@@ -110,7 +129,7 @@ export function dataGS1(v: string): string | null {
   return `${a}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 const br = (iso?: string) => (iso ? iso.split("-").reverse().join("/") : "—");
-const nsnFmt = (n?: string) => (n && n.length === 13 ? `${n.slice(0, 4)}-${n.slice(4)}` : n ?? "—");
+const nsnFmt = (n?: string) => (n && n.length === 13 ? `${n.slice(0, 4)}-${n.slice(4, 6)}-${n.slice(6, 9)}-${n.slice(9)}` : n ?? "—");
 const soDig = (s: string | null | undefined) => String(s ?? "").replace(/\D/g, "");
 
 const MATERIAL = ["01", "7001", "11", "10", "400", "90"];
@@ -122,10 +141,10 @@ export function verificarEtiquetas(leituras: Leitura[], ctx: ContextoEtiquetas):
   const vistos = new Set<string>();
 
   for (const l of leituras) {
-    const chave = `${l.pagina}|${l.formato}|${l.texto}`;
+    const chave = `${l.arquivo ?? 0}|${l.pagina}|${l.formato}|${l.texto}`;
     if (vistos.has(chave)) continue; // o mesmo código lido duas vezes na mesma página
     vistos.add(chave);
-    const onde = `Página ${l.pagina}`;
+    const onde = local(l.arquivo, l.pagina);
     const ehMatriz = /datamatrix/i.test(l.formato), ehLinear = /code.?128|gs1.?128/i.test(l.formato);
     if (!ehMatriz && !ehLinear) {
       erros.push(`${onde}: há um código ${l.formato}. O manual exige GS1 DataMatrix (bidimensional) e GS1-128 (linear); QR Code e outros não são aceitos.`);
@@ -153,7 +172,7 @@ export function verificarEtiquetas(leituras: Leitura[], ctx: ContextoEtiquetas):
     }
     const logistica = c["00"] !== undefined || c["37"] !== undefined;
     const e: Etiqueta = {
-      tipo: logistica ? "logistica" : "material", pagina: l.pagina, gtin: c["01"], nsn: c["7001"], lote: c["10"], oc: c["400"], codemp: c["90"],
+      tipo: logistica ? "logistica" : "material", pagina: l.pagina, ...(l.arquivo ? { arquivo: l.arquivo } : {}), gtin: c["01"], nsn: c["7001"], lote: c["10"], oc: c["400"], codemp: c["90"],
       qtd: c["37"] !== undefined ? Number(c["37"]) : undefined, sscc: c["00"],
     };
     const nome = logistica ? `${onde}, etiqueta da caixa${e.sscc ? ` SSCC ${e.sscc}` : ""}` : `${onde}, etiqueta do item${e.gtin ? ` GTIN ${gtinLegivel(e.gtin)}` : ""}`;
@@ -195,7 +214,7 @@ export function verificarEtiquetas(leituras: Leitura[], ctx: ContextoEtiquetas):
   for (const e of caixas) if (e.sscc) contagem.set(e.sscc, (contagem.get(e.sscc) ?? 0) + 1);
   for (const [s, n] of contagem) if (n > 1) erros.push(`O SSCC ${s} se repete em ${n} etiquetas de caixa. Cada caixa deve ter um SSCC próprio.`);
   for (const e of caixas) if (e.sscc && !lineares.includes(e.sscc))
-    erros.push(`Página ${e.pagina}, caixa SSCC ${e.sscc}: o código de barras linear GS1-128 com este SSCC não foi encontrado (ou não pôde ser lido).`);
+    erros.push(`${local(e.arquivo, e.pagina)}, caixa SSCC ${e.sscc}: o código de barras linear GS1-128 com este SSCC não foi encontrado (ou não pôde ser lido).`);
   for (const s of new Set(lineares)) if (!caixas.some((e) => e.sscc === s))
     avisos.push(`O GS1-128 com o SSCC ${s} não tem DataMatrix de caixa com o mesmo SSCC.`);
   for (const u of ctx.ssccUsados) if (contagem.has(u.sscc)) erros.push(`O SSCC ${u.sscc} já foi usado no agendamento ${u.codigo}. O SSCC identifica uma única caixa e não pode ser reaproveitado.`);
@@ -254,12 +273,61 @@ export function verificarEtiquetas(leituras: Leitura[], ctx: ContextoEtiquetas):
       }
     }
     if (foraDaNF.length) erros.push(`${foraDaNF.length > 1 ? `Os GTIN ${foraDaNF.join(", ")} das etiquetas não constam` : `O GTIN ${foraDaNF[0]} das etiquetas não consta`} em nenhum item da NF.`);
-    for (const it of ctx.itens) if (it.gtins.some((g) => gtinsNF.has(baseGtin(g)) && !porBase.has(baseGtin(g))))
+    // sem PI conhecido, o item é conferido só pelo GTIN (com PI, a falta é apontada no cruzamento pelo NSN)
+    for (const it of ctx.itens) if (!(it.pis?.length || it.pisProvaveis?.length) && it.gtins.some((g) => gtinsNF.has(baseGtin(g)) && !porBase.has(baseGtin(g))))
       avisos.push(`O item ${it.n} da NF (${it.descricao}) não tem etiqueta no PDF.`);
+  }
+
+  // cruzamento com a NF pelo NSN (7001) das etiquetas de item: o NIIN do NSN é o PI do item
+  const cruzamento: ItemCruzado[] = [];
+  if (ctx.itens.length) {
+    const etiquetaPi = new Map<string, Etiqueta[]>();
+    for (const e of mats) { const pi = piDoNsn(e.nsn); if (pi) etiquetaPi.set(pi, [...(etiquetaPi.get(pi) ?? []), e]); }
+    const certos = new Set(ctx.itens.flatMap((i) => i.pis ?? []));
+    const provaveis = new Set(ctx.itens.flatMap((i) => i.pisProvaveis ?? []));
+    const todosCertos = ctx.itens.every((i) => (i.pis ?? []).length > 0);
+    const algumPi = certos.size + provaveis.size > 0;
+    const usadas = new Set<Etiqueta>();
+    for (const it of ctx.itens) {
+      const pis = it.pis?.length ? it.pis : it.pisProvaveis ?? [];
+      const origem = it.pis?.length ? "nf" : pis.length ? "catalogo" : null;
+      const porPi = pis.flatMap((pi) => etiquetaPi.get(pi) ?? []);
+      const bases = new Set(it.gtins.filter((g) => /^\d{8,14}$/.test(g) && digitoOk(g)).map(baseGtin));
+      const porGtin = mats.filter((e) => e.gtin && bases.has(baseGtin(e.gtin)));
+      porPi.forEach((e) => usadas.add(e)); porGtin.forEach((e) => usadas.add(e));
+      const qtd = new Set([...porPi, ...porGtin]).size;
+      cruzamento.push({ n: it.n, descricao: it.descricao, pis, origem, etiquetas: qtd, por: porPi.length ? "pi" : porGtin.length ? "gtin" : null, gtin: bases.size > 0 });
+      // GTIN do item, mas o NSN aponta outro PI
+      if (it.pis?.length) for (const e of porGtin) {
+        const pi = piDoNsn(e.nsn);
+        if (pi && !it.pis.includes(pi))
+          erros.push(`${local(e.arquivo, e.pagina)}, etiqueta do item GTIN ${gtinLegivel(e.gtin!)}: o GTIN é do item ${it.n} da NF (PI ${it.pis.join(", ")}), mas o NSN ${nsnFmt(e.nsn)} da etiqueta é do PI ${pi}.`);
+      }
+      if (mats.length && !qtd && pis.length) {
+        const desc = pis.every((pi) => it.descricao.includes(pi)) ? it.descricao : `${it.descricao}, PI ${pis.join(", ")}`;
+        const txt = `O item ${it.n} da NF (${desc}) não tem etiqueta de item: nenhuma etiqueta traz o NSN com este PI.`;
+        (origem === "nf" ? erros : avisos).push(txt);
+      }
+    }
+    // etiquetas de item que não correspondem a nenhum item da NF
+    if (algumPi) {
+      const fora = new Map<string, Etiqueta>();
+      for (const e of mats) {
+        if (usadas.has(e)) continue;
+        const pi = piDoNsn(e.nsn);
+        if (pi && (certos.has(pi) || provaveis.has(pi))) continue;
+        fora.set(e.nsn ?? e.gtin ?? `${e.arquivo}|${e.pagina}`, e);
+      }
+      for (const e of fora.values()) {
+        const pi = piDoNsn(e.nsn);
+        const txt = `${local(e.arquivo, e.pagina)}, etiqueta do item${e.gtin ? ` GTIN ${gtinLegivel(e.gtin)}` : ""}: o NSN ${nsnFmt(e.nsn)}${pi ? ` (PI ${pi})` : ""} não corresponde a nenhum item da NF. Confira se a etiqueta é deste material.`;
+        (todosCertos ? erros : avisos).push(txt);
+      }
+    }
   }
 
   const unicos = (l: string[]) => [...new Set(l)];
   const r = unicos(erros), a = unicos(avisos);
   const resumo = `${mats.length} etiqueta(s) de item e ${caixas.length} de caixa lidas` + (r.length ? ` · ${r.length} problema(s)` : " · conforme o manual") + (a.length ? ` · ${a.length} aviso(s)` : "");
-  return { ok: r.length === 0, erros: r, avisos: a, etiquetas, lineares, resumo, verificadoEm: new Date().toISOString() };
+  return { ok: r.length === 0, erros: r, avisos: a, etiquetas, lineares, resumo, verificadoEm: new Date().toISOString(), ...(cruzamento.length ? { cruzamento } : {}) };
 }

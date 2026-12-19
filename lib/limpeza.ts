@@ -42,8 +42,8 @@ export async function apagarRemovidos(notaId?: number) {
 }
 
 /** PDFs de um agendamento (NF, laudo, etiquetas). */
-export async function apagarArquivosAgendamento(agendamentoId: number) {
-  const arqs = await sql`select id, armazenamento, chave from agendamento_arquivos where agendamento_id = ${agendamentoId} and excluido_em is null`;
+export async function apagarArquivosAgendamento(agendamentoId: number, tipo?: string) {
+  const arqs = await sql`select id, armazenamento, chave from agendamento_arquivos where agendamento_id = ${agendamentoId} and excluido_em is null ${tipo ? sql`and tipo = ${tipo}` : sql``}`;
   let ok = 0;
   for (const a of arqs) {
     try {

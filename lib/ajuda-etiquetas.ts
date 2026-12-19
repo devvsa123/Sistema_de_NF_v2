@@ -94,6 +94,17 @@ const REGRAS: { chave: string; teste: RegExp; titulo: string; passos: string[] }
     "O GTIN da etiqueta precisa ser o mesmo do item na NF (campo GTIN/EAN do produto).",
     "Confira se a etiqueta é do item certo e se a NF traz o GTIN do produto.",
   ] },
+  { chave: "item-nf", teste: /não corresponde a nenhum item da NF|o GTIN é do item .* mas o NSN/, titulo: "Etiqueta de um material que não é desta NF", passos: [
+    "O NSN (7001) da etiqueta mostra qual é o material: os 9 últimos números do NSN são o PI do item (ex.: NSN 8405-19-123-4567 → PI 191234567).",
+    "Abra a NF e veja o PI de cada item. Confira se a etiqueta apontada é mesmo de um desses itens.",
+    "Se a etiqueta é de outro material (de outra NF ou de outro pedido), retire-a do PDF e coloque a etiqueta certa do item desta NF.",
+    "Se o NSN foi digitado errado no programa de etiquetas, corrija o NSN (13 números, sem traços) e gere o PDF de novo.",
+  ] },
+  { chave: "falta-item-nf", teste: /não tem etiqueta de item: nenhuma etiqueta traz o NSN/, titulo: "Falta a etiqueta de um item da NF", passos: [
+    "Cada item (PI) da NF precisa da sua etiqueta de item, com o NSN do item no campo (7001).",
+    "Veja na mensagem qual item e qual PI estão sem etiqueta e gere a etiqueta desse item.",
+    "Se as etiquetas estão em PDFs separados, escolha todos os arquivos de uma vez ao enviar (segure Ctrl ao clicar): eles são conferidos juntos.",
+  ] },
   { chave: "par", teste: /nenhuma etiqueta de caixa|nenhuma etiqueta do item|não tem etiqueta no PDF/, titulo: "Etiqueta faltando para algum item", passos: [
     "Para cada item (PI) da entrega, envie uma etiqueta do item e as etiquetas das caixas desse item.",
   ] },

@@ -10,6 +10,9 @@ export function ResultadoEtiquetas({ r, compacto }: { r: Resultado; compacto?: b
         {r.ok ? "✔ Etiquetas de acordo com o Manual de Embalagem (MAR 71000/522N)" : "✖ Etiquetas fora do padrão: corrija e envie de novo"}
       </p>
       <p className="text-xs text-slate-600">Verificação automática: {r.resumo}.</p>
+      {r.arquivos && r.arquivos.length > 1 && (
+        <p className="text-xs text-slate-600">Conferidos juntos {r.arquivos.length} arquivos: {r.arquivos.map((n, i) => `${i + 1}) ${n}`).join(" · ")}</p>
+      )}
       {r.erros.length > 0 && (
         <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-red-800">{r.erros.map((e) => <li key={e}>{e}</li>)}</ul>
       )}
@@ -34,6 +37,38 @@ export function ResultadoEtiquetas({ r, compacto }: { r: Resultado; compacto?: b
           <p className="mt-2 text-xs text-slate-500">Depois de corrigir, gere o PDF de novo e anexe no lugar do anterior: a verificação é feita na hora. Se a dúvida continuar, escreva para o Depósito na conversa desta entrega.</p>
         </details>
       )}
+      {r.cruzamento && r.cruzamento.length > 0 && (() => {
+        const conferivel = (c: (typeof r.cruzamento)[number]) => c.pis.length > 0 || c.gtin;
+        const faltam = r.cruzamento.filter((c) => !c.etiquetas && conferivel(c)).length;
+        const semInfo = r.cruzamento.filter((c) => !c.etiquetas && !conferivel(c)).length;
+        return (
+          <details open={faltam > 0} className="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <summary className="cursor-pointer text-xs font-semibold text-slate-700">
+              Itens da NF × etiquetas de item: {r.cruzamento.length - faltam - semInfo} de {r.cruzamento.length} conferido(s){faltam ? ` · ${faltam} sem etiqueta` : ""}{semInfo ? ` · ${semInfo} sem PI/GTIN para conferir` : ""}
+            </summary>
+            <div className="mt-1 overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="text-left text-slate-500">
+                  <tr><th className="pr-2">Item</th><th className="pr-2">Descrição na NF</th><th className="pr-2">PI</th><th>Etiqueta do item</th></tr>
+                </thead>
+                <tbody className="text-slate-700">
+                  {r.cruzamento.map((c) => (
+                    <tr key={c.n} className="border-t border-slate-200/70 align-top">
+                      <td className="pr-2 tabular-nums">{c.n}</td>
+                      <td className="pr-2">{c.descricao}</td>
+                      <td className="pr-2 tabular-nums">{c.pis.length ? c.pis.join(", ") : "—"}{c.origem === "catalogo" && <span className="text-slate-400" title="PI pela correlação com o catálogo do estoque (não está escrito na NF)"> (catálogo)</span>}</td>
+                      <td className={c.etiquetas ? "text-emerald-700" : conferivel(c) ? "text-red-700" : "text-slate-400"}>
+                        {c.etiquetas ? `✔ ${c.etiquetas} etiqueta(s) — pelo ${c.por === "pi" ? "NSN" : "GTIN"}` : c.pis.length ? "✖ nenhuma etiqueta com este PI" : c.gtin ? "✖ nenhuma etiqueta com este GTIN" : "não conferido (sem PI na NF nem no catálogo, e sem GTIN)"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500">O PI do item é o final do NSN (campo 7001) da etiqueta: NSN 8405-<strong>19-123-4567</strong> → PI 191234567.</p>
+          </details>
+        );
+      })()}
       {!compacto && r.etiquetas.length > 0 && (
         <details className="mt-1.5">
           <summary className="cursor-pointer text-xs font-semibold text-slate-600">Dados lidos nos códigos ({r.etiquetas.length})</summary>
@@ -45,9 +80,9 @@ export function ResultadoEtiquetas({ r, compacto }: { r: Resultado; compacto?: b
               <tbody className="tabular-nums text-slate-700">
                 {r.etiquetas.map((e, i) => (
                   <tr key={i} className="border-t border-slate-200/70">
-                    <td className="pr-2">{e.pagina}</td><td className="pr-2">{e.tipo === "material" ? "Item" : "Caixa"}</td>
+                    <td className="pr-2">{e.arquivo ? `${e.arquivo}/` : ""}{e.pagina}</td><td className="pr-2">{e.tipo === "material" ? "Item" : "Caixa"}</td>
                     <td className="pr-2">{e.gtin?.replace(/^0(?=\d{13}$)/, "") ?? "—"}</td>
-                    <td className="pr-2">{e.nsn ? `${e.nsn.slice(0, 4)}-${e.nsn.slice(4)}` : "—"}</td>
+                    <td className="pr-2">{e.nsn ? `${e.nsn.slice(0, 4)}-${e.nsn.slice(4, 6)}-${e.nsn.slice(6, 9)}-${e.nsn.slice(9)}` : "—"}</td>
                     <td className="pr-2">{e.lote ?? "—"}</td><td className="pr-2">{e.fab ? e.fab.split("-").reverse().join("/") : "—"}</td>
                     <td className="pr-2">{e.oc ?? "—"}</td><td className="pr-2">{e.qtd ?? ""}</td><td>{e.sscc ?? ""}</td>
                   </tr>

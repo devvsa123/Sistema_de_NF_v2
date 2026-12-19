@@ -15,6 +15,7 @@ import { etapaPreRecebimento } from "./recebimento";
 import type { ItemNF } from "./nfe";
 import { avisarFornecedor, avisarReserva } from "./avisos-email";
 import { verificarEtiquetas, type Leitura, type ResultadoEtiquetas } from "./gs1";
+import { pisNoTexto } from "./correlacao";
 
 /**
  * Agendamento de entrega dos fornecedores.
@@ -341,20 +342,35 @@ async function evento(db: typeof sql, agendamentoId: number, u: Usuario | null, 
 const novoCodigo = () => randomBytes(4).toString("hex").toUpperCase().slice(0, 6);
 
 async function guardarArquivo(u: Usuario, agendamentoId: number, tipo: TipoArquivo, nome: string, bytes: Uint8Array, verificacao: ResultadoEtiquetas | null = null) {
-  if (!bytes.length) throw new Error(`${NOME_ARQUIVO[tipo]}: o arquivo está vazio.`);
-  if (bytes.length > TAMANHO_MAX) throw new Error(`${NOME_ARQUIVO[tipo]}: o arquivo tem ${(bytes.length / 1048576).toFixed(1)} MB; o limite é ${TAMANHO_MAX / 1048576} MB.`);
+  await guardarArquivos(u, agendamentoId, tipo, [{ nome, bytes }], verificacao);
+}
+
+/** Guarda um ou mais PDFs do mesmo tipo: substituem os anteriores (o laudo pode vir em vários PDFs, as etiquetas também). */
+async function guardarArquivos(u: Usuario, agendamentoId: number, tipo: TipoArquivo, lista: { nome: string; bytes: Uint8Array }[], verificacao: ResultadoEtiquetas | null = null) {
+  if (!lista.length) throw new Error("Escolha o arquivo.");
+  if (lista.length > 20) throw new Error("Envie no máximo 20 arquivos de cada vez.");
   const xml = tipo === "xml";
-  if (!xml && Buffer.from(bytes.subarray(0, 1024)).toString("latin1").indexOf("%PDF") < 0) throw new Error(`${NOME_ARQUIVO[tipo]}: envie um arquivo PDF (se forem imagens, junte tudo num único PDF).`);
-  const hash = sha256(bytes);
-  const ext = xml ? "xml" : "pdf", mime = xml ? "application/xml" : "application/pdf";
-  const limpo = nome.replace(/[^\w.\- ()À-ÿ]/g, "_").slice(-120) || `${tipo}.${ext}`;
-  const local = await guardar(`agendamentos/${agendamentoId}/${tipo}-${hash.slice(0, 12)}.${ext}`, bytes, mime);
+  const prontos: { limpo: string; hash: string; tamanho: number; local: Awaited<ReturnType<typeof guardar>>; bytes: Uint8Array }[] = [];
+  for (const { nome, bytes } of lista) {
+    if (!bytes.length) throw new Error(`${NOME_ARQUIVO[tipo]}: o arquivo ${nome} está vazio.`);
+    if (bytes.length > TAMANHO_MAX) throw new Error(`${NOME_ARQUIVO[tipo]}: o arquivo ${nome} tem ${(bytes.length / 1048576).toFixed(1)} MB; o limite é ${TAMANHO_MAX / 1048576} MB.`);
+    if (!xml && Buffer.from(bytes.subarray(0, 1024)).toString("latin1").indexOf("%PDF") < 0) throw new Error(`${NOME_ARQUIVO[tipo]}: envie arquivos PDF (${nome} não é PDF; se forem imagens, junte num PDF).`);
+  }
+  for (const { nome, bytes } of lista) {
+    const hash = sha256(bytes);
+    const ext = xml ? "xml" : "pdf", mime = xml ? "application/xml" : "application/pdf";
+    const limpo = nome.replace(/[^\w.\- ()À-ÿ]/g, "_").slice(-120) || `${tipo}.${ext}`;
+    prontos.push({ limpo, hash, tamanho: bytes.length, bytes, local: await guardar(`agendamentos/${agendamentoId}/${tipo}-${hash.slice(0, 12)}.${ext}`, bytes, mime) });
+  }
+  const mime = xml ? "application/xml" : "application/pdf";
   await sql.begin(async (tx) => {
     await tx`update agendamento_arquivos set substituido_em = now() where agendamento_id = ${agendamentoId} and tipo = ${tipo} and substituido_em is null`;
-    await tx`insert into agendamento_arquivos (agendamento_id, tipo, nome, mime, tamanho, sha256, armazenamento, chave, conteudo, enviado_por, verificacao)
-             values (${agendamentoId}, ${tipo}, ${limpo}, ${mime}, ${bytes.length}, ${hash}, ${local.armazenamento}, ${local.chave},
-                     ${local.armazenamento === "banco" ? Buffer.from(bytes) : null}, ${u.nome}, ${verificacao ? tx.json(verificacao as never) : null})`;
-    await evento(tx as never, agendamentoId, u, `${NOME_ARQUIVO[tipo]} enviado: ${limpo}${verificacao ? ` (verificação automática: ${verificacao.resumo})` : ""}`);
+    for (const f of prontos)
+      await tx`insert into agendamento_arquivos (agendamento_id, tipo, nome, mime, tamanho, sha256, armazenamento, chave, conteudo, enviado_por, verificacao)
+               values (${agendamentoId}, ${tipo}, ${f.limpo}, ${mime}, ${f.tamanho}, ${f.hash}, ${f.local.armazenamento}, ${f.local.chave},
+                       ${f.local.armazenamento === "banco" ? Buffer.from(f.bytes) : null}, ${u.nome}, ${verificacao ? tx.json(verificacao as never) : null})`;
+    const nomes = prontos.map((f) => f.limpo).join(", ");
+    await evento(tx as never, agendamentoId, u, `${NOME_ARQUIVO[tipo]} enviado${prontos.length > 1 ? `s (${prontos.length} arquivos)` : ""}: ${nomes}${verificacao ? ` (verificação automática: ${verificacao.resumo})` : ""}`);
   });
 }
 
@@ -448,12 +464,22 @@ function leiturasValidas(v: unknown): Leitura[] {
   if (!Array.isArray(v) || v.length > 3000) throw new Error("Leitura das etiquetas inválida. Recarregue a página e tente de novo.");
   return v.map((x) => {
     const l = (x ?? {}) as Record<string, unknown>;
-    return { formato: String(l.formato ?? "").slice(0, 40), simbologia: String(l.simbologia ?? "").slice(0, 6), texto: String(l.texto ?? "").slice(0, 600), pagina: Math.max(1, Math.min(9999, Number(l.pagina) || 1)) };
+    const arquivo = Number(l.arquivo);
+    return { formato: String(l.formato ?? "").slice(0, 40), simbologia: String(l.simbologia ?? "").slice(0, 6), texto: String(l.texto ?? "").slice(0, 600), pagina: Math.max(1, Math.min(9999, Number(l.pagina) || 1)),
+      ...(arquivo >= 1 && arquivo <= 50 ? { arquivo: Math.floor(arquivo) } : {}) };
   });
 }
 
 /** Verifica as etiquetas lidas no PDF contra o manual e contra os dados do agendamento (OC, itens da NF, SSCC já usados). */
-export async function verificarEtiquetasAgendamento(u: Usuario, id: number, leituras: unknown): Promise<ResultadoEtiquetas> {
+/** PI escrito no item da NF: "PI 190012345", ou o NSN completo ("8405-19-001-2345"), cujo NIIN é o PI. */
+function pisDoItem(i: ItemNF) {
+  const textos = [i.codigo, i.descricao, i.infAd];
+  const pis = new Set(pisNoTexto(...textos).filter((p) => /^19\d{7}$/.test(p)));
+  for (const t of textos) for (const m of (t ?? "").matchAll(/\b\d{4}[-. ]?(19)[-. ]?(\d{3})[-. ]?(\d{4})\b/g)) pis.add(`19${m[2]}${m[3]}`);
+  return [...pis];
+}
+
+export async function verificarEtiquetasAgendamento(u: Usuario, id: number, leituras: unknown, nomes?: string[]): Promise<ResultadoEtiquetas> {
   const [a] = await sql<Agendamento[]>`select ${COLS} from agendamentos a where a.id = ${id}`;
   if (!a || (u.papel === "empresa" ? a.empresa_cnpj !== u.empresa_cnpj : !(await podeAnalisarAgendamento(u)))) throw new Error("Agendamento não encontrado.");
   const ls = leiturasValidas(leituras);
@@ -463,22 +489,34 @@ export async function verificarEtiquetasAgendamento(u: Usuario, id: number, leit
     cross join jsonb_array_elements(f.verificacao -> 'etiquetas') e
     where f.tipo = 'etiquetas' and f.substituido_em is null and f.agendamento_id <> ${id}
       and ag.status not in ('rascunho', 'cancelado', 'recusado') and e->>'sscc' is not null`;
-  return verificarEtiquetas(ls, {
+  // PI provável de cada item pela correlação com o catálogo do estoque (a mesma usada na Contagem)
+  const provaveis = new Map<number, Set<string>>();
+  try {
+    const { correlacionarNota } = await import("./estoque");
+    const { linhas } = await correlacionarNota({ emit_cnpj: a.empresa_cnpj, itens: a.itens });
+    for (const l of linhas) if (l.item && ["pi", "confirmada", "alta"].includes(l.confianca)) provaveis.set(l.n, (provaveis.get(l.n) ?? new Set()).add(l.item.pi));
+  } catch (e) { console.error("Correlação para as etiquetas falhou:", e); }
+  const r = verificarEtiquetas(ls, {
     oc: a.oc, hoje: await hojeSP(), ssccUsados: usados,
-    itens: (a.itens ?? []).map((i) => ({ n: i.n, descricao: i.descricao, gtins: [i.gtin, i.gtinTrib].filter((g): g is string => !!g), lotes: (i.lotes ?? []).map((l) => ({ lote: l.lote, fab: l.fab ?? null })) })),
+    itens: (a.itens ?? []).map((i) => ({
+      n: i.n, descricao: i.descricao, gtins: [i.gtin, i.gtinTrib].filter((g): g is string => !!g), lotes: (i.lotes ?? []).map((l) => ({ lote: l.lote, fab: l.fab ?? null })),
+      pis: pisDoItem(i), pisProvaveis: [...(provaveis.get(i.n) ?? [])],
+    })),
   });
+  return nomes && nomes.length > 1 ? { ...r, arquivos: nomes.map((n) => n.slice(0, 120)) } : r;
 }
 
 /** O Depósito verifica de novo as etiquetas já enviadas (lidas no navegador a partir do PDF guardado) e guarda o resultado. */
 export async function reverificarEtiquetas(u: Usuario, id: number, leituras: unknown) {
   if (!(await podeAnalisarAgendamento(u))) throw new Error("Seu perfil não confere agendamentos.");
-  const r = await verificarEtiquetasAgendamento(u, id, leituras);
+  const nomes = (await sql`select nome from agendamento_arquivos where agendamento_id = ${id} and tipo = 'etiquetas' and substituido_em is null order by id`).map((f) => f.nome as string);
+  const r = await verificarEtiquetasAgendamento(u, id, leituras, nomes);
   await sql`update agendamento_arquivos set verificacao = ${sql.json(r as never)} where agendamento_id = ${id} and tipo = 'etiquetas' and substituido_em is null`;
   return r;
 }
 
 /** O fornecedor envia (ou troca) o laudo ou as etiquetas. As etiquetas só entram se passarem na verificação automática. */
-export async function enviarArquivoAgendamento(u: Usuario, id: number, tipo: TipoArquivo, nome: string, bytes: Uint8Array, leituras?: unknown) {
+export async function enviarArquivoAgendamento(u: Usuario, id: number, tipo: TipoArquivo, arquivos: { nome: string; bytes: Uint8Array }[], leituras?: unknown) {
   const [a] = await sql`select status, empresa_cnpj from agendamentos where id = ${id}`;
   if (!a || (u.papel === "empresa" && a.empresa_cnpj !== u.empresa_cnpj)) throw new Error("Agendamento não encontrado.");
   if (!(await podeAnalisarAgendamento(u)) && u.papel !== "empresa") throw new Error("Seu perfil não envia arquivos de agendamento.");
@@ -487,11 +525,12 @@ export async function enviarArquivoAgendamento(u: Usuario, id: number, tipo: Tip
   let verificacao: ResultadoEtiquetas | null = null;
   if (tipo === "etiquetas") {
     if (leituras === undefined) throw new Error("As etiquetas precisam passar pela verificação automática. Recarregue a página e envie de novo.");
-    verificacao = await verificarEtiquetasAgendamento(u, id, leituras);
+    verificacao = await verificarEtiquetasAgendamento(u, id, leituras, arquivos.map((f) => f.nome));
     if (!verificacao.ok && u.papel === "empresa")
       throw new Error(`As etiquetas não estão de acordo com o Manual de Embalagem (MAR 71000/522N). Corrija e envie de novo: ${verificacao.erros.join(" ")}`);
   }
-  await guardarArquivo(u, id, tipo, nome, bytes, verificacao);
+  if (arquivos.length > 1 && tipo !== "laudo" && tipo !== "etiquetas") throw new Error("Envie um arquivo só.");
+  await guardarArquivos(u, id, tipo, arquivos, verificacao);
   // o fornecedor trocou um arquivo depois de confirmado: volta para conferência
   if (u.papel === "empresa" && (a.status === "confirmado" || a.status === "ajustes")) {
     await sql`update agendamentos set status = 'solicitado', atualizado_em = now() where id = ${id}`;
@@ -617,6 +656,8 @@ export async function analisarAgendamento(u: Usuario, id: number, d: {
     await sql`update agendamentos set status = 'confirmado', data = ${data}::date, janela_id = ${j.id}, inicio = ${j.inicio}::time, fim = ${j.fim}::time, motivo = ${motivo}, ${marcas} where id = ${id}`;
     await evento(sql, id, u, `Agendamento confirmado para ${data.split("-").reverse().join("/")}, ${j.inicio}–${j.fim}${motivo ? `. ${motivo}` : ""}`);
     await garantirNotaAguardando(u, id);
+    // etiquetas conferidas: o PDF não é mais necessário (fica o resultado da verificação)
+    { const { apagarArquivosAgendamento } = await import("./limpeza"); await apagarArquivosAgendamento(id, "etiquetas"); }
     const mudou = a.data !== data || a.janela_id !== j.id;
     if (a.status !== "confirmado") avisarFornecedor(id, "confirmado", motivo);
     else if (mudou) avisarFornecedor(id, "data_alterada", motivo);
@@ -636,7 +677,7 @@ export async function registrarChegada(u: Usuario, id: number) {
   const [a] = await sql<Agendamento[]>`select ${COLS} from agendamentos a where a.id = ${id}`;
   if (!a) throw new Error("Agendamento não encontrado.");
   if (a.status !== "confirmado") throw new Error(`Entrega ${a.codigo}: só entregas confirmadas podem ser recebidas (situação: ${NOME_STATUS_AG[a.status]}).`);
-  const arqs = await sql<{ id: number; tipo: TipoArquivo; nome: string }[]>`select id, tipo, nome from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null`;
+  const arqs = await sql<{ id: number; tipo: TipoArquivo; nome: string; verificacao: ResultadoEtiquetas | null }[]>`select id, tipo, nome, verificacao from agendamento_arquivos where agendamento_id = ${id} and substituido_em is null order by id`;
   const bytesDe = async (t: TipoArquivo) => { const f = arqs.find((x) => x.tipo === t); const r = f ? await arquivoDoAgendamento(u, f.id) : null; return f && r ? { nome: f.nome, bytes: r.bytes } : null; };
   const nfArq = await bytesDe("nf");
   const [docsNaNota] = a.nota_id ? await sql`select count(*)::int as n from documentos where nota_id = ${a.nota_id}` : [];
@@ -644,7 +685,9 @@ export async function registrarChegada(u: Usuario, id: number) {
   // com o XML autorizado, a NF é cadastrada pelo XML (dados completos e o XML guardado na NF)
   const xmlArq = await bytesDe("xml");
   const doc = xmlArq ? { tipo: "xml" as const, conteudo: Buffer.from(xmlArq.bytes).toString("utf8").replace(/^\uFEFF/, "") } : nfArq ? { tipo: "pdf" as const, conteudo: Buffer.from(nfArq.bytes).toString("base64") } : null;
-  const obsChegada = `Entrega agendada (código ${a.codigo}) recebida no Pré-Recebimento${a.volumes ? ` · ${a.volumes} volume(s)` : ""}.`;
+  const verifEtiq = arqs.find((f) => f.tipo === "etiquetas" && f.verificacao)?.verificacao;
+  const obsChegada = `Entrega agendada (código ${a.codigo}) recebida no Pré-Recebimento${a.volumes ? ` · ${a.volumes} volume(s)` : ""}.`
+    + (verifEtiq ? ` Etiquetas conferidas no agendamento: ${verifEtiq.resumo}.` : "");
   let r: { id: number; anexado: boolean };
   const [aguardando] = a.nota_id ? await sql`select id from notas where id = ${a.nota_id} and status = 'aguardando_entrega'` : [];
   if (aguardando) {
@@ -662,15 +705,20 @@ export async function registrarChegada(u: Usuario, id: number) {
   }
   const tipos = await sql<{ id: number; nome: string }[]>`select id, nome from tipos_documento where ativo`;
   const tipoId = (re: RegExp) => tipos.find((t) => re.test(t.nome))?.id ?? 0;
-  const anexos: [TipoArquivo, number][] = [["nf", tipoId(new RegExp(`^${TIPO_NF.replace(/[()]/g, "\\$&")}$`))], ["laudo", tipoId(/laudos? do fornecedor/i)], ["etiquetas", tipoId(/etiquetas/i)]];
+  // vão para os documentos da NF: a NF e todos os laudos (as etiquetas já foram conferidas no agendamento e não ficam guardadas)
+  const anexos: { f: (typeof arqs)[number]; tipo: number }[] = [
+    ...arqs.filter((f) => f.tipo === "nf").slice(0, 1).map((f) => ({ f, tipo: tipoId(new RegExp(`^${TIPO_NF.replace(/[()]/g, "\\$&")}$`)) })),
+    ...arqs.filter((f) => f.tipo === "laudo").map((f) => ({ f, tipo: tipoId(/laudos? do fornecedor/i) })),
+  ];
   const avisos: string[] = [];
-  for (const [t, tid] of anexos) {
-    const arq = await bytesDe(t);
-    if (!arq || !tid) continue;
+  for (const { f, tipo: tid } of anexos) {
+    if (!tid) continue;
+    const lido = await arquivoDoAgendamento(u, f.id);
+    if (!lido) continue;
     try {
-      await enviarDocumento(u, r.id, tid, new File([Buffer.from(arq.bytes)], arq.nome, { type: "application/pdf" }), { semAssinatura: true });
+      await enviarDocumento(u, r.id, tid, new File([Buffer.from(lido.bytes)], f.nome, { type: "application/pdf" }), { semAssinatura: true });
     } catch (e) {
-      avisos.push(`${NOME_ARQUIVO[t]}: ${e instanceof Error ? e.message : "não anexado"}`);
+      avisos.push(`${NOME_ARQUIVO[f.tipo]} (${f.nome}): ${e instanceof Error ? e.message : "não anexado"}`);
     }
   }
   await sql`update agendamentos set status = 'recebido', nota_id = ${r.id}, recebido_em = now(), recebido_por = ${u.nome}, atualizado_em = now() where id = ${id}`;

@@ -54,10 +54,13 @@ export async function acaoIniciarAgendamento(p: Envio): Promise<{ erro?: string;
   }
 }
 
-export async function acaoArquivoAgendamento(p: Envio & { id: number; tipo: TipoArquivo; leituras?: unknown }): Promise<{ erro?: string }> {
+export async function acaoArquivoAgendamento(p: Partial<Envio> & { id: number; tipo: TipoArquivo; leituras?: unknown; arquivos?: Envio[] }): Promise<{ erro?: string }> {
   try {
     const u = await usuarioDoAgendamento();
-    await enviarArquivoAgendamento(u, Number(p.id), p.tipo, String(p.nome), await juntar(u, p), p.leituras);
+    const envios = (Array.isArray(p.arquivos) && p.arquivos.length ? p.arquivos : [p as Envio]).slice(0, 20);
+    const arquivos: { nome: string; bytes: Uint8Array }[] = [];
+    for (const e of envios) arquivos.push({ nome: String(e.nome), bytes: await juntar(u, e) });
+    await enviarArquivoAgendamento(u, Number(p.id), p.tipo, arquivos, p.leituras);
     revalidatePath(`/agendamentos/${p.id}`);
     return {};
   } catch (e) {
@@ -273,10 +276,10 @@ export async function acaoSemLaudo(id: number, semLaudo: boolean): Promise<{ err
 }
 
 /** Verificador das etiquetas GS1: o navegador lê os códigos do PDF e o servidor confere (antes do envio). */
-export async function acaoVerificarEtiquetas(id: number, leituras: unknown): Promise<{ erro?: string; resultado?: ResultadoEtiquetas }> {
+export async function acaoVerificarEtiquetas(id: number, leituras: unknown, nomes?: string[]): Promise<{ erro?: string; resultado?: ResultadoEtiquetas }> {
   try {
     const u = await usuarioDoAgendamento();
-    return { resultado: await verificarEtiquetasAgendamento(u, Number(id), leituras) };
+    return { resultado: await verificarEtiquetasAgendamento(u, Number(id), leituras, Array.isArray(nomes) ? nomes.slice(0, 20).map(String) : undefined) };
   } catch (e) {
     return { erro: msg(e) };
   }
