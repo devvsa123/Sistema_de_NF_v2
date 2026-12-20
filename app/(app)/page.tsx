@@ -24,11 +24,14 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
   // NF ou Mapas de devolução: o mesmo caminho, em trâmites separados (botão discreto no topo da fila)
   const categoria = categoriaValida(sp.cat);
   const mapa = categoria === "mapa";
-  const [etapas, contagem, contagemOutra, prazoReprov] = await Promise.all([etapasAtivas(), contagemFilas(categoria), contagemFilas(mapa ? "nf" : "mapa"), prazoReprovada()]);
+  // consultas independentes em paralelo (antes eram esperadas uma a uma, somando o tempo de todas)
+  const [etapas, contagem, contagemOutra, prazoReprov, recebeAgendadas] = await Promise.all([
+    etapasAtivas(), contagemFilas(categoria), contagemFilas(mapa ? "nf" : "mapa"), prazoReprovada(),
+    // etapa "Agendadas" (antes do Pré Recebimento): NF com entrega confirmada; na chegada, o Recebimento confirma e a NF entra no trâmite
+    mapa ? false : podeReceberAgendamento(u),
+  ]);
   const q = (aba: string) => `/?${mapa ? "cat=mapa&" : ""}aba=${aba}`;
   const perito = podeEmitirLaudo(u, etapas);
-  // etapa "Agendadas" (antes do Pré Recebimento): NF com entrega confirmada; na chegada, o Recebimento confirma e a NF entra no trâmite
-  const recebeAgendadas = !mapa && (await podeReceberAgendamento(u));
   const agendadas = recebeAgendadas ? await entregasAgendadas() : [];
   if (recebeAgendadas) contagem.agendadas = agendadas.length;
   const abas = [
@@ -45,10 +48,17 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
   const aba = abas.find((a) => a.chave === pedida) ?? abas.find((a) => a.chave !== "agendadas") ?? abas[0];
   const naAgendadas = aba.chave === "agendadas";
   const etapa = aba.chave.startsWith("e") ? etapas.find((e) => `e${e.id}` === aba.chave)! : null;
-  const notas = naAgendadas ? [] : await fila(etapa ? { etapa: etapa.id } : (aba.chave as "reprovadas" | "armazenar"), categoria);
+  // fila, sob medida, prioridades e caixas das agendadas não dependem umas das outras: vão juntas
+  const [notas, sobMedida, prioridades, caixasAg] = await Promise.all([
+    naAgendadas ? [] : fila(etapa ? { etapa: etapa.id } : (aba.chave as "reprovadas" | "armazenar"), categoria),
+    // NF sob medida: o certificado passa de setor em setor; quem está na vez vê a NF no topo, e o Controle acompanha todas
+    mapa ? [] : assinaturasSobMedida(),
+    // prioridades do administrador: o pedido aparece no topo da fila do setor que resolve
+    mapa ? [] : prioridadesAbertas(),
+    // etapa Agendadas: caixas pelo padrão do estoque / volumes da NF; sem isso, pelas etiquetas de caixa ou pelo que o fornecedor informou
+    naAgendadas ? caixasDasNotas(agendadas.map((a) => a.nota_id).filter((x): x is number => !!x)) : new Map<number, CaixasNF>(),
+  ]);
   const totalOutra = abas.reduce((s, a) => s + (contagemOutra[a.chave] ?? 0), 0);
-  // NF sob medida: o certificado passa de setor em setor; quem está na vez vê a NF no topo, e o Controle acompanha todas
-  const sobMedida = !mapa ? await assinaturasSobMedida() : [];
   // quantas NF sob medida aguardam a assinatura de cada etapa (aparece nas abas)
   const vezPorEtapa = new Map<string, number>();
   const controle = etapas.find((e) => /controle/i.test(`${e.nome} ${e.setor}`));
@@ -58,16 +68,12 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
     if (e) vezPorEtapa.set(`e${e.id}`, (vezPorEtapa.get(`e${e.id}`) ?? 0) + 1);
   }
   const daVez = (s: (typeof sobMedida)[number]) => !!s.vez && etapas[etapaDoCampo(s.vez, etapas)]?.id === etapa?.id;
-  // prioridades do administrador: o pedido aparece no topo da fila do setor que resolve
-  const prioridades = !mapa ? await prioridadesAbertas() : [];
   const prioPorEtapa = new Map<string, number>();
   // assinatura que espera outra do mesmo documento (ordem do trâmite) só aparece quando chegar a vez do setor
   for (const p of prioridades) if (!p.aguardando) prioPorEtapa.set(`e${p.etapa_id}`, (prioPorEtapa.get(`e${p.etapa_id}`) ?? 0) + 1);
   const prioPorNota = new Map<number, string[]>();
   for (const p of prioridades) prioPorNota.set(p.nota_id, [...(prioPorNota.get(p.nota_id) ?? []), `${p.rotulo} — ${p.etapa}`]);
-  // etapa Agendadas: caixas pelo padrão do estoque / volumes da NF; sem isso, pelas etiquetas de caixa ou pelo que o fornecedor informou
   const hojeSP = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
-  const caixasAg = naAgendadas ? await caixasDasNotas(agendadas.map((a) => a.nota_id).filter((x): x is number => !!x)) : new Map<number, CaixasNF>();
   const qtdTxt = (v: number) => fmtNumero(v, Number.isInteger(v) ? 0 : 2);
   const chegadas: Chegada[] = naAgendadas ? agendadas.map((a) => {
     const c = a.nota_id ? caixasAg.get(a.nota_id) : undefined;
@@ -103,10 +109,11 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
     botoes.push({ acao: "reabrir", rotulo: `← Voltar para ${destino}`, estilo: "sec" }, { acao: "retirar", rotulo: "Retirada pelo fornecedor" });
   } else botoes.push({ acao: "armazenar", rotulo: "Marcar como armazenada" });
 
-  // o que falta até a etapa atual (documentos e assinaturas), acumulado das etapas anteriores
-  const pend = mapa ? new Map<number, PendenciaFila>() : await pendenciasAteAgora(notas);
-  // total de caixas de cada NF (padrão do estoque ou volumes da NF), para montar as filas de contagem
-  const caixas = mapa ? new Map<number, CaixasNF>() : await caixasDasNotas(notas.map((n) => n.id));
+  // o que falta até a etapa atual (documentos e assinaturas) e o total de caixas de cada NF:
+  // independentes entre si, em paralelo
+  const [pend, caixas] = mapa
+    ? ([new Map<number, PendenciaFila>(), new Map<number, CaixasNF>()] as [Map<number, PendenciaFila>, Map<number, CaixasNF>])
+    : await Promise.all([pendenciasAteAgora(notas), caixasDasNotas(notas.map((n) => n.id))]);
   const linhas: LinhaFila[] = notas.map((n) => ({
     caixas: caixas.get(n.id) ?? null,
     id: n.id, numero: n.numero, empresa: n.emit_nome, valor: moeda(n.valor), oc: n.oc ?? "", recebida: data(n.recebida_em), total: dias(n.dias_total),

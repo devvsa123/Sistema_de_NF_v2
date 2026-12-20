@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import { sql } from "@/lib/db";
 import { exigirAdmin, exigirGestorUsuarios, exigirUsuario, hashSenha, podeGerirUsuarios, validarSenhaNova } from "@/lib/auth";
@@ -55,6 +55,7 @@ export async function acaoSalvarEtapa(_: Estado, f: FormData): Promise<Estado> {
   } catch (e) {
     return { erro: msg(e) };
   }
+  updateTag("etapas"); // o cache curto das etapas (lib/fluxo.ts) reflete a mudança na hora
   revalidatePath("/", "layout");
   return { ok: id ? "Etapa salva." : "Etapa adicionada ao final do caminho." };
 }
@@ -70,6 +71,7 @@ export async function acaoMoverEtapa(id: number, direcao: number) {
     await tx`update etapas set ordem = ${viz.ordem} where id = ${e.id}`;
     await tx`update etapas set ordem = ${e.ordem} where id = ${viz.id}`;
   });
+  updateTag("etapas");
   revalidatePath("/", "layout");
 }
 
@@ -86,6 +88,7 @@ export async function acaoRemoverEtapa(_: Estado, f: FormData): Promise<Estado> 
     await tx`delete from usuario_etapas where etapa_id = ${id}`;
     await renumerar(tx as never);
   });
+  updateTag("etapas");
   revalidatePath("/", "layout");
   return { ok: "Etapa removida do caminho." };
 }
@@ -100,6 +103,7 @@ export async function acaoPrazoReprovada(_: Estado, f: FormData): Promise<Estado
     await sql`update usuarios u set trata_reprovadas = exists (select 1 from usuario_etapas ue join etapas e on e.id = ue.etapa_id and e.ativo and e.setor = ${setor} where ue.usuario_id = u.id)
               where papel = 'interno'`;
   }
+  updateTag("config"); // idem para o prazo de reprovada em cache
   revalidatePath("/", "layout");
   return { ok: "Prazo salvo." };
 }

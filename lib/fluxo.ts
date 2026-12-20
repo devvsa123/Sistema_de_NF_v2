@@ -1,4 +1,5 @@
 import "server-only";
+import { unstable_cache } from "next/cache";
 import { sql, type Tx } from "./db";
 import { bloqueioArmazenagem } from "./estoque";
 import type { Usuario } from "./auth";
@@ -30,8 +31,19 @@ export const NOME_STATUS_FINAL: Record<string, string> = {
   arquivada: "Arquivada",
 };
 
+// Etapas e prazo de reprovada mudam raramente (só nas telas do administrador),
+// mas eram relidos do banco em praticamente toda navegação. Cache curto de 60s;
+// ao salvar no admin, a tag é invalidada na hora (updateTag em app/acoes/admin.ts).
+const etapasAtivasEmCache = unstable_cache(
+  async (): Promise<Etapa[]> => sql<Etapa[]>`select * from etapas where ativo order by ordem, id`,
+  ["etapas-ativas"],
+  { revalidate: 60, tags: ["etapas"] },
+);
+
 export async function etapasAtivas(db: Tx | typeof sql = sql): Promise<Etapa[]> {
-  return db<Etapa[]>`select * from etapas where ativo order by ordem, id`;
+  // dentro de transação (db próprio), lê direto: enxerga o que a própria transação gravou
+  if (db !== sql) return db<Etapa[]>`select * from etapas where ativo order by ordem, id`;
+  return etapasAtivasEmCache();
 }
 
 /** Setores na ordem do caminho, com as etapas de cada um. */
@@ -46,9 +58,17 @@ export async function setorReprovadas(): Promise<string> {
   return (r?.valor as string) ?? "";
 }
 
+const prazoReprovadaEmCache = unstable_cache(
+  async (): Promise<number> => {
+    const [r] = await sql`select valor from config where chave = 'prazo_reprovada'`;
+    return Number(r?.valor ?? 10);
+  },
+  ["prazo-reprovada"],
+  { revalidate: 60, tags: ["config"] },
+);
+
 export async function prazoReprovada(): Promise<number> {
-  const [r] = await sql`select valor from config where chave = 'prazo_reprovada'`;
-  return Number(r?.valor ?? 10);
+  return prazoReprovadaEmCache();
 }
 
 /** Etapas em que o usuário atua (admin atua em todas). */

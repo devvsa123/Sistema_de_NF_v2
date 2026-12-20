@@ -1,5 +1,6 @@
+import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
-import { exigirUsuario, podeCadastrar, podeGerirUsuarios } from "@/lib/auth";
+import { exigirUsuario, podeCadastrar, podeGerirUsuarios, type Usuario } from "@/lib/auth";
 import { Lateral, type GrupoMenu } from "@/components/Nav";
 import { Icone } from "@/components/Icone";
 import { acaoSair } from "@/app/acoes/auth";
@@ -12,10 +13,11 @@ const PAPEL: Record<string, string> = { admin: "Administrador geral", interno: "
 export default async function LayoutApp({ children }: LayoutProps<"/">) {
   const u = await exigirUsuario();
   const operador = u.papel === "admin" || u.papel === "interno";
-  // atendimento aos fornecedores: conversas em que a última mensagem é do outro lado (esperando resposta)
+  // atendimento aos fornecedores (só depende do usuário, sem ir ao banco)
   const atende = await podeAnalisarAgendamento(u);
-  const [aResponder, comunicados] = atende || u.papel === "empresa" ? await Promise.all([conversasAguardando(u), comunicadosPendentes(u)]) : [0, 0];
-  const grupos: GrupoMenu[] = [
+
+  const montarGrupos = (aResponder: number, comunicados: number): GrupoMenu[] => {
+    return [
     {
       titulo: "Operação",
       itens: [
@@ -56,21 +58,25 @@ export default async function LayoutApp({ children }: LayoutProps<"/">) {
         : []),
     { titulo: "Ajuda", itens: [{ href: "/manual", rotulo: "Manual do usuário", icone: "manual" }] },
   ];
+  };
+
   const botao = "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-white/5 hover:text-white";
+  const usuario = { nome: u.nome, papel: u.gerencia_usuarios && u.papel !== "admin" ? "Administrador de usuários" : PAPEL[u.papel] };
+  const rodape = (
+    <div className="mt-1 space-y-0.5">
+      <Link href="/trocar-senha" className={botao}><Icone nome="senha" className="h-4 w-4 text-slate-500" /> Trocar senha</Link>
+      <form action={acaoSair}>
+        <button className={`${botao} cursor-pointer`}><Icone nome="sair" className="h-4 w-4 text-slate-500" /> Sair</button>
+      </form>
+    </div>
+  );
   return (
     <div className="min-h-screen">
-      <Lateral
-        grupos={grupos}
-        usuario={{ nome: u.nome, papel: u.gerencia_usuarios && u.papel !== "admin" ? "Administrador de usuários" : PAPEL[u.papel] }}
-        rodape={
-          <div className="mt-1 space-y-0.5">
-            <Link href="/trocar-senha" className={botao}><Icone nome="senha" className="h-4 w-4 text-slate-500" /> Trocar senha</Link>
-            <form action={acaoSair}>
-              <button className={`${botao} cursor-pointer`}><Icone nome="sair" className="h-4 w-4 text-slate-500" /> Sair</button>
-            </form>
-          </div>
-        }
-      />
+      {/* os contadores do menu (conversas/comunicados) vão ao banco: ficam fora do caminho
+          crítico, o menu aparece sem os selos e eles entram logo em seguida */}
+      <Suspense fallback={<Lateral grupos={montarGrupos(0, 0)} usuario={usuario} rodape={rodape} />}>
+        <LateralComContadores u={u} atende={atende} montarGrupos={montarGrupos} usuario={usuario} rodape={rodape} />
+      </Suspense>
       <div className="lg:pl-64 print:pl-0">
         {/* faixa do alto (computador): o sino de notificações fica à direita */}
         <div className="sticky top-0 z-30 hidden h-14 border-b border-slate-200 bg-white/90 backdrop-blur lg:block print:hidden" />
@@ -79,4 +85,16 @@ export default async function LayoutApp({ children }: LayoutProps<"/">) {
       </div>
     </div>
   );
+}
+
+async function LateralComContadores({ u, atende, montarGrupos, usuario, rodape }: {
+  u: Usuario;
+  atende: boolean;
+  montarGrupos: (aResponder: number, comunicados: number) => GrupoMenu[];
+  usuario: { nome: string; papel: string };
+  rodape: ReactNode;
+}) {
+  // conversas em que a última mensagem é do outro lado (esperando resposta) + comunicados pendentes
+  const [aResponder, comunicados] = atende || u.papel === "empresa" ? await Promise.all([conversasAguardando(u), comunicadosPendentes(u)]) : [0, 0];
+  return <Lateral grupos={montarGrupos(aResponder, comunicados)} usuario={usuario} rodape={rodape} />;
 }
