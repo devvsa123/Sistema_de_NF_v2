@@ -46,7 +46,7 @@ export function ChatAgendamento({ id, inicial, souFornecedor, podeEscrever, titu
     const t = setInterval(async () => {
       if (document.visibilityState !== "visible") return;
       try { const r = await acaoConversa(id); setMsgs(r.mensagens); } catch { /* tenta no próximo ciclo */ }
-    }, 15_000);
+    }, 45_000); // 45s e só com a aba visível: cada consulta é uma execução na Vercel (intervalo maior para caber no limite de CPU do plano)
     return () => clearInterval(t);
   }, [id]);
   useEffect(() => { fim.current?.scrollIntoView({ block: "nearest" }); }, [msgs.length]);

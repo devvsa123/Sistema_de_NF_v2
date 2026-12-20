@@ -8,7 +8,7 @@ import type { Notificacao } from "@/lib/notificacoes";
 import { dataHora } from "@/lib/format";
 import { JanelaComentarios } from "./ComentariosNota";
 
-const INTERVALO = 60_000; // aba aberta e visível; com a aba escondida não consulta (cada consulta é uma execução na Vercel)
+const INTERVALO = 180_000; // 3 min, aba aberta e visível; com a aba escondida não consulta e ao voltar o foco consulta na hora (cada consulta é uma execução na Vercel — intervalo maior para caber no limite de CPU do plano)
 
 function bipe() {
   try {
