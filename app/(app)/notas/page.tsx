@@ -202,15 +202,18 @@ async function ResultadoNotas({ u, f, interno }: { u: Awaited<ReturnType<typeof 
 }
 
 // Esqueleto só da área do resultado (linha do total + tabela), no formato dela.
+// Aparece só se a consulta passar de ~250ms, para não piscar em busca rápida.
 function EsqueletoNotas() {
   return (
-    <div className="animate-pulse space-y-4" aria-busy="true">
+    <div className="esqueleto-atrasado" aria-busy="true">
       <span className="sr-only">Carregando notas…</span>
+      <div className="animate-pulse space-y-4">
       <div className="h-4 w-64 max-w-full rounded bg-slate-200/80" />
       <div className="cartao space-y-3 p-4">
         {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
           <div key={i} className="h-4 rounded bg-slate-200/70" style={{ width: `${94 - i * 6}%` }} />
         ))}
+      </div>
       </div>
     </div>
   );

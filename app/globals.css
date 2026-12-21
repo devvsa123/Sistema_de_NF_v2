@@ -35,6 +35,15 @@ body {
   .secao { @apply text-sm font-semibold text-slate-900; }
 }
 
+/* Esqueleto de carregamento com atraso: em navegação rápida (<250ms) ele nem
+   aparece, acabando com a piscada; em navegação lenta surge com um fade curto.
+   Só opacidade — o espaço já está reservado, sem deslocar o layout. */
+.esqueleto-atrasado { opacity: 0; animation: esqueleto-aparece 0.2s ease-out 0.25s forwards; }
+@keyframes esqueleto-aparece { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .esqueleto-atrasado { opacity: 1; animation: none; }
+}
+
 @media print {
   body { background: #fff; }
   .cartao { box-shadow: none; }

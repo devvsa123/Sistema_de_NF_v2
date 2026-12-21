@@ -5,7 +5,8 @@ import { ehInterno, exigirUsuario, podeCadastrar } from "@/lib/auth";
 import { acoesPermitidas, etapasAtivas, prazoReprovada, vizinhos, type Acao, podeEditarIdPa } from "@/lib/fluxo";
 import { eventosDaNota, obterNota, type Evento } from "@/lib/notas";
 import { cnpj, data, dataHora, destinoVolta, dias, moeda, numero, TIPO_EVENTO } from "@/lib/format";
-import { Farol, Selo, Voltar } from "@/components/ui";
+import { Farol, Selo } from "@/components/ui";
+import { BotaoVoltar } from "@/components/BotaoVoltar";
 import { AcoesNota } from "@/components/AcoesNota";
 import { FormAcao } from "@/components/FormAcao";
 import { FormObservacao } from "@/components/FormObservacao";
@@ -121,7 +122,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
 
   return (
     <div className="space-y-4">
-      <Voltar href={volta?.href ?? (mapa ? "/mapas" : "/notas")}>{volta?.rotulo ?? (mapa ? "Mapas de devolução" : "Notas fiscais")}</Voltar>
+      <BotaoVoltar href={volta?.href ?? (mapa ? "/mapas" : "/notas")}>{volta?.rotulo ?? (mapa ? "Mapas de devolução" : "Notas fiscais")}</BotaoVoltar>
 
       <div className="cartao p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
