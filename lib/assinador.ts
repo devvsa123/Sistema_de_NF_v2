@@ -2,8 +2,8 @@ import "server-only";
 import { sql } from "./db";
 import type { Usuario } from "./auth";
 import { documentoRecebimento } from "./recebimento";
-import { arquivoDoDocumento, enviarDocumento } from "./documentos";
-import { registrarEvento } from "./fluxo";
+import { arquivoDoDocumento, enviarDocumento, etapaDoCampo } from "./documentos";
+import { etapasAtivas, registrarEvento } from "./fluxo";
 import { camposDeAssinatura, encaixarAssinatura, prepararCampo, prepararNovoCampo, type CampoAssinatura } from "./pdf-assinar";
 import { titularDaAssinatura } from "./assinatura";
 import { DECISOES, type DecisaoEscolhida } from "./parecer-campos";
@@ -50,10 +50,36 @@ export async function camposParaAssinar(u: Usuario, registroId: number, doc: "ta
   return camposDeAssinatura(v.pdf);
 }
 
+/**
+ * Autorização por função na assinatura (auditoria de segurança, achado S2): campo
+ * conhecido só é assinado por quem tem a etapa/setor responsável por ele (mapa
+ * RESPONSAVEL_CAMPO de lib/documentos.ts), pelo administrador geral ou pelo
+ * Vice-Diretor no campo do Diretor. Campo embutido sem setor conhecido (documento
+ * não padronizado, feito fora do sistema) é liberado para usuário interno: ele não
+ * cumpre pendência de setor nem destrava avanço, e o selo mostra o nome real de
+ * quem assinou — travar quebraria documento externo legítimo (decisão do dono,
+ * 20/12/2026). Na conclusão o rótulo não está guardado, então campo mapeado só
+ * pelo rótulo não é barrado ali; o preparo, com o rótulo, é a trava completa.
+ */
+async function exigirSetorDoCampo(u: Usuario, campo: string, rotulo = "") {
+  if (u.papel === "admin") return;
+  if (u.vice_diretor && /diretor/i.test(campo)) return; // Vice responde pelo Diretor
+  const etapas = await etapasAtivas();
+  const i = etapaDoCampo({ nome: campo, rotulo } as CampoAssinatura, etapas);
+  if (i < 0) {
+    if (u.papel === "empresa") throw new Error("Assinatura é restrita a usuários internos.");
+    return; // campo desconhecido: liberado para interno, não cumpre pendência
+  }
+  if (!u.etapas.includes(etapas[i].id))
+    throw new Error(`Só quem é do setor ${etapas[i].setor} assina o campo "${campo}".`);
+}
+
 export async function prepararAssinatura(u: Usuario, registroId: number, doc: "tav" | "checklist", campo: string) {
   const cert = await certificadoDoUsuario(u);
   if (!cert) return { identificar: true as const };
   const v = await versaoAtual(u, registroId, doc);
+  const campoPdf = (await camposDeAssinatura(v.pdf)).find((c) => c.nome === campo);
+  await exigirSetorDoCampo(u, campo, campoPdf?.rotulo ?? "");
   const p = await prepararCampo(v.pdf, campo, cert);
   const [s] = await sql`insert into assinaturas_token (usuario_id, nota_id, registro_id, doc, campo, nome_arquivo, pdf, posicao, resumo, base_documento_id)
                         values (${u.id}, ${v.notaId}, ${registroId}, ${doc}, ${campo}, ${v.nome}, ${Buffer.from(p.pdf)}, ${p.posicao}, ${p.resumo}, ${v.baseId}) returning id`;
@@ -65,6 +91,7 @@ export async function concluirAssinatura(u: Usuario, id: number, assinaturaBase6
   if (!s) throw new Error("Assinatura não encontrada.");
   if (s.concluido_em) throw new Error("Esta assinatura já foi concluída.");
   if (Date.now() - new Date(s.criado_em).getTime() > VALIDADE_MIN * 60000) throw new Error("O tempo para assinar acabou. Clique em Assinar de novo.");
+  if (s.campo && !/^página \d+$/.test(s.campo as string)) await exigirSetorDoCampo(u, s.campo as string);
   // o selo foi desenhado com o certificado guardado; se a pessoa usou outro token, atualiza e pede para assinar de novo
   const cert = await certificadoDoUsuario(u);
   const t = titularDaAssinatura(assinaturaBase64);
@@ -149,6 +176,8 @@ export async function prepararDocumento(u: Usuario, documentoId: number, alvo: A
   const a = await arquivoDoDocumento(d.id as number);
   if (!a) throw new Error("Arquivo não encontrado.");
   if ("campo" in alvo) {
+    const campoPdf = (await camposDeAssinatura(a.bytes)).find((c) => c.nome === alvo.campo);
+    await exigirSetorDoCampo(u, alvo.campo, campoPdf?.rotulo ?? "");
     // NF sob medida: o certificado é assinado em ordem
     const { ordemSobMedida } = await import("./documentos");
     const camposPdf = await camposDeAssinatura(a.bytes);

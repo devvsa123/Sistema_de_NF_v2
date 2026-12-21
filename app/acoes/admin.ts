@@ -125,9 +125,12 @@ export async function acaoSalvarUsuario(_: Estado, f: FormData): Promise<Estado>
   const [alvo] = id ? await sql`select papel, gerencia_usuarios, ativo from usuarios where id = ${id}` : [];
   if (id && !alvo) return { erro: "Usuário não encontrado." };
   if (!geral) {
-    // o administrador de usuários não mexe em administradores nem cria novos
-    if (papel === "admin") return { erro: "Somente o administrador geral pode criar outro administrador geral." };
-    if (alvo && (alvo.papel === "admin" || alvo.gerencia_usuarios)) return { erro: "Somente o administrador geral altera os administradores." };
+    // O administrador de usuários só cadastra empresas/fornecedores. Criar ou alterar
+    // usuário interno (etapas, flags, Vice-Diretor, senha, desativação) é do administrador
+    // geral: sem isso, o gestor concedia acesso a si mesmo ou assumia a conta de outro
+    // interno resetando a senha dele (auditoria de segurança, achado S1).
+    if (papel !== "empresa" || (alvo && alvo.papel !== "empresa"))
+      return { erro: "O administrador de usuários só cadastra empresas/fornecedores. Usuários internos são criados e alterados pelo administrador geral." };
   }
   if (id === quem.id && (papel !== quem.papel || !ativo)) return { erro: "Você não pode alterar o seu próprio perfil ou desativar o seu acesso." };
   if (alvo?.papel === "admin" && (papel !== "admin" || !ativo)) {
@@ -174,12 +177,13 @@ export async function acaoSalvarUsuario(_: Estado, f: FormData): Promise<Estado>
       if (id) {
         await tx`update usuarios set ${tx(dados)} where id = ${id}`;
         if (hash) {
-          await tx`update usuarios set senha_hash = ${hash}, senha_legado_sha256 = null, deve_trocar_senha = ${marcado(f, "deve_trocar")}, falhas_login = 0, bloqueado_ate = null where id = ${id}`;
+          // senha definida por outra pessoa: troca obrigatória no primeiro acesso
+          await tx`update usuarios set senha_hash = ${hash}, senha_legado_sha256 = null, deve_trocar_senha = ${id !== quem.id || marcado(f, "deve_trocar")}, falhas_login = 0, bloqueado_ate = null where id = ${id}`;
           await tx`delete from sessoes where usuario_id = ${id} and usuario_id <> ${quem.id}`;
         }
         if (!ativo) await tx`delete from sessoes where usuario_id = ${id}`;
       } else {
-        const [u] = await tx`insert into usuarios ${tx({ ...dados, senha_hash: hash, deve_trocar_senha: marcado(f, "deve_trocar") })} returning id`;
+        const [u] = await tx`insert into usuarios ${tx({ ...dados, senha_hash: hash, deve_trocar_senha: true /* senha inicial definida por outra pessoa: troca obrigatória no 1º acesso */ })} returning id`;
         uid = u.id;
       }
       await tx`delete from usuario_etapas where usuario_id = ${uid}`;
