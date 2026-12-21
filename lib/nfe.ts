@@ -78,6 +78,9 @@ export const TAMANHO_MAX_XML = 2 * 1024 * 1024;
 /** Lê o XML de uma NF-e (com ou sem protocolo) e devolve os dados principais. */
 export function lerNFe(xml: string): NFLida {
   if (!xml || xml.length > TAMANHO_MAX_XML) throw new Error("Arquivo vazio ou maior que 2 MB.");
+  // NF-e legítima não usa DOCTYPE nem entidades próprias: recusar antes do parse evita expansão de entidades
+  // (billion laughs) sem afetar as entidades padrão do XML (&amp;, &lt; etc.), que o parser continua resolvendo.
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error("O XML contém DOCTYPE/entidades, que não fazem parte de uma NF-e válida. Envie o XML original autorizado.");
   let raiz: No;
   try {
     raiz = no(parser.parse(xml));

@@ -30,6 +30,10 @@ export async function salvarConfigWms(c: Partial<Record<"planilhas_repo" | "plan
   }
 }
 
+/** Tetos da planilha do estoque: acima disso é engano ou abuso, e o catálogo atual é mantido. */
+const TAMANHO_MAX_PLANILHA = 20 * 1024 * 1024;
+const LINHAS_MAX_PLANILHA = 200_000;
+
 /** Baixa um arquivo do repositório de planilhas do RPA (privado: usa o token PLANILHAS_GITHUB_TOKEN). */
 export async function baixarDoGithub(caminho: string): Promise<Uint8Array> {
   const c = await configWms();
@@ -44,7 +48,11 @@ export async function baixarDoGithub(caminho: string): Promise<Uint8Array> {
   if (resp.status === 404) throw new Error(`Arquivo "${caminho}" não encontrado em ${c.repo} (${c.branch})${token ? "" : " — o repositório é privado e o token de acesso não está configurado"}.`);
   if (resp.status === 401 || resp.status === 403) throw new Error("O GitHub recusou o acesso. Confira o token PLANILHAS_GITHUB_TOKEN na Vercel.");
   if (!resp.ok) throw new Error(`Falha ao baixar do GitHub (HTTP ${resp.status}).`);
-  return new Uint8Array(await resp.arrayBuffer());
+  const declarado = Number(resp.headers.get("content-length") ?? 0);
+  if (declarado > TAMANHO_MAX_PLANILHA) throw new Error("A planilha do estoque passou de 20 MB; o catálogo atual foi mantido.");
+  const bytes = new Uint8Array(await resp.arrayBuffer());
+  if (bytes.byteLength > TAMANHO_MAX_PLANILHA) throw new Error("A planilha do estoque passou de 20 MB; o catálogo atual foi mantido.");
+  return bytes;
 }
 
 // ------------------------------------------------------------------ catálogo do estoque
@@ -53,12 +61,14 @@ const cabecalho = (linha: unknown[]) => linha.map((c) => String(c ?? "").trim().
 
 /** Importa o controle-estoque.xlsx: um registro por PI, com descrição e CXP (padrão de caixa). */
 export async function importarEstoque(arquivo: Uint8Array, origem: string) {
+  if (arquivo.byteLength > TAMANHO_MAX_PLANILHA) throw new Error("A planilha do estoque passou de 20 MB; o catálogo atual foi mantido.");
   let linhas: unknown[][];
   try {
     linhas = (await readSheet(Buffer.from(arquivo))) as unknown[][];
   } catch {
     throw new Error("Não foi possível ler a planilha (.xlsx).");
   }
+  if (linhas.length > LINHAS_MAX_PLANILHA) throw new Error("A planilha do estoque tem linhas demais; o catálogo atual foi mantido.");
   const cab = cabecalho(linhas[0] ?? []);
   const iPi = cab.indexOf("PI"), iDesc = cab.indexOf("DESCRICAO"), iCxp = cab.indexOf("CXP");
   if (iPi < 0 || iDesc < 0 || iCxp < 0) throw new Error("A planilha precisa ter as colunas PI, DESCRICAO e CXP na primeira linha.");
@@ -247,12 +257,14 @@ export async function bloqueioArmazenagem(nota: { numero: string; id_pa: string 
  * ID de PA (ID_PA, IDPA, PA), UZ (UZ, PALETE) e localização (LOC, ENDERECO, LOCALIZACAO).
  */
 export async function importarUz(arquivo: Uint8Array, nome: string) {
+  if (arquivo.byteLength > TAMANHO_MAX_PLANILHA) throw new Error("A planilha de UZ passou de 20 MB; os dados atuais foram mantidos.");
   let linhas: unknown[][];
   if (/\.csv$/i.test(nome)) {
     const texto = new TextDecoder("utf-8").decode(arquivo);
     const sep = (texto.split("\n")[0].match(/;/g)?.length ?? 0) >= (texto.split("\n")[0].match(/,/g)?.length ?? 0) ? ";" : ",";
     linhas = texto.split(/\r?\n/).filter(Boolean).map((l) => l.split(sep).map((c) => c.replace(/^"|"$/g, "").trim()));
   } else linhas = (await readSheet(Buffer.from(arquivo))) as unknown[][];
+  if (linhas.length > LINHAS_MAX_PLANILHA) throw new Error("A planilha de UZ tem linhas demais; os dados atuais foram mantidos.");
   const cab = cabecalho(linhas[0] ?? []);
   const acha = (...nomes: string[]) => cab.findIndex((c) => nomes.includes(c.replace(/[^A-Z]/g, "")));
   const iPa = acha("IDPA", "IDDEPA", "PA"), iUz = acha("UZ", "PALETE", "PALLET"), iLoc = acha("LOC", "LOCAL", "ENDERECO", "LOCALIZACAO");

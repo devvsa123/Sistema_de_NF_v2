@@ -7,6 +7,7 @@ export async function GET(req: Request) {
   try {
     return Response.json(await sincronizarDoGithub());
   } catch (e) {
-    return Response.json({ erro: e instanceof Error ? e.message : "erro" }, { status: 500 });
+    console.error(e);
+    return Response.json({ erro: "Falha na execução agendada. Detalhe registrado no log do servidor." }, { status: 500 });
   }
 }
