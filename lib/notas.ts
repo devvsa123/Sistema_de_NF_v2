@@ -1,4 +1,5 @@
 import "server-only";
+import { unstable_cache } from "next/cache";
 import { classificarNF, type TipoNF } from "./tipo-nf";
 import { sql } from "./db";
 import { ehInterno, podeCadastrar, type Usuario } from "./auth";
@@ -176,8 +177,18 @@ export async function xmlDaNota(u: Usuario, id: number) {
   return r as { xml: string; chave: string | null; numero: string } | undefined;
 }
 
+// Lista de empresas do filtro de /notas: muda raramente (empresa nova entra
+// ao cadastrar a primeira NF dela), mas era relida a cada abertura da tela.
+// Cache curto de 60s: empresa recém-cadastrada pode levar até 60s para
+// aparecer no filtro — a NF dela já aparece na lista normalmente.
+const listarEmpresasEmCache = unstable_cache(
+  async () => sql<{ cnpj: string; nome: string }[]>`select cnpj, nome from empresas order by nome`,
+  ["empresas-filtro"],
+  { revalidate: 60, tags: ["empresas"] },
+);
+
 export async function listarEmpresas() {
-  return sql<{ cnpj: string; nome: string }[]>`select cnpj, nome from empresas order by nome`;
+  return listarEmpresasEmCache();
 }
 
 async function garantirEmpresa(db: typeof sql, cnpj: string, nome: string) {

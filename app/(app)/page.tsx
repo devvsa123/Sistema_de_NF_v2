@@ -15,6 +15,7 @@ import { podeEmitirLaudo } from "@/lib/laudo";
 import { FilaTabela, type BotaoFila, type LinhaFila } from "@/components/FilaTabela";
 import { caixasDasNotas, type CaixasNF } from "@/lib/caixas";
 import { Indicador, Vazio, Cabecalho } from "@/components/ui";
+import { AbasFila } from "@/components/AbasFila";
 
 export default async function MinhaFila({ searchParams }: PageProps<"/">) {
   const u = await exigirUsuario();
@@ -142,25 +143,13 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
           </Link>
         </div>
       </div>
-      <div className="flex flex-wrap gap-1.5">
-        {abas.map((a) => (
-          <Link
-            key={a.chave}
-            href={q(a.chave)}
-            className={`rounded-full px-3.5 py-1.5 text-sm font-semibold ring-1 ring-inset transition ${
-              a.chave === aba.chave ? "bg-marinha text-white ring-marinha" : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-50"
-            }`}
-          >
-            {a.nome}
-            <span className={`ml-2 rounded-full px-1.5 text-xs ${a.chave === aba.chave ? "bg-white/20" : "bg-slate-100 text-slate-600"}`}>
-              {contagem[a.chave] ?? 0}
-            </span>
-            {!!prioPorEtapa.get(a.chave) && <span title="Prioridades do administrador para este setor" className="ml-1 rounded-full bg-amber-500 px-1.5 text-xs text-white">⚡ {prioPorEtapa.get(a.chave)}</span>}
-            {!!vezPorEtapa.get(a.chave) && <span title="NF sob medida aguardando este setor (assinatura do certificado ou, no Controle, a escolha da modalidade)" className="ml-1 rounded-full bg-violet-600 px-1.5 text-xs text-white">✍ {vezPorEtapa.get(a.chave)}</span>}
-          </Link>
-        ))}
-      </div>
-
+      <AbasFila
+        atual={aba.chave}
+        abas={abas.map((a) => ({
+          chave: a.chave, nome: a.nome, href: q(a.chave), contagem: contagem[a.chave] ?? 0,
+          prio: prioPorEtapa.get(a.chave), vez: vezPorEtapa.get(a.chave),
+        }))}
+      >
       {naAgendadas ? (() => {
         const deHoje = chegadas.filter((c) => c.dia === hojeSP), atras = chegadas.filter((c) => c.dia < hojeSP);
         const cx = (ls: Chegada[]) => { const n = ls.reduce((s, c) => s + (c.caixas?.n ?? 0), 0); return n ? `${fmtNumero(n)}${ls.some((c) => !c.caixas || c.caixas.parcial) ? "+" : ""} caixa(s)` : "caixas: ?"; };
@@ -207,6 +196,7 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
           minutaTav={!mapa && !!etapa && etapa.id === etapaPreRecebimento(etapas)?.id && (u.papel === "admin" || (u.papel === "interno" && u.etapas.includes(etapa.id)))} volta={q(aba.chave)} />
       )}
       </>)}
+      </AbasFila>
     </div>
   );
 }
