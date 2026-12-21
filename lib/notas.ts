@@ -173,7 +173,7 @@ export async function eventosDaNota(notaId: number) {
 }
 
 export async function xmlDaNota(u: Usuario, id: number) {
-  const [r] = await sql`select x.xml, n.chave, n.numero from nota_xml x join notas n on n.id = x.nota_id where n.id = ${id} and ${visivel(u)}`;
+  const [r] = await sql`select x.xml, n.chave, n.numero from nota_xml x join notas n on n.id = x.nota_id where n.id = ${id} and ${visivel(u)} order by x.id desc limit 1`;
   return r as { xml: string; chave: string | null; numero: string } | undefined;
 }
 
@@ -243,6 +243,20 @@ export async function analisarDocumento(doc: Documento): Promise<PreviaXml> {
   return { nf, existente: e, bloqueio, ...classificarNF(nf), origem };
 }
 
+
+/**
+ * Re-checagem do anexo já sob o lock da NF (a prévia de analisarDocumento pode ter
+ * envelhecido): sem isso, dois anexos simultâneos sobrescrevem um ao outro e um PDF
+ * gravado depois do XML fazia tem_xml regredir. Chave divergente da já gravada recusa:
+ * provavelmente é outra NF com o mesmo número, não um anexo desta.
+ */
+function conferirAnexo(atual: { numero: string; chave: string | null; tem_xml: boolean; fonte: string | null }, nf: NFLida, doc: Documento) {
+  if (atual.chave && atual.chave !== nf.chave)
+    throw new Error(`NF ${atual.numero}: o documento anexado é de outra chave de acesso. Confira o arquivo antes de anexar.`);
+  if (atual.tem_xml) throw new Error(`NF ${nf.numero} já está cadastrada com XML.`);
+  if (doc.tipo === "pdf" && atual.fonte) throw new Error(`NF ${nf.numero} já está cadastrada com os dados da consulta.`);
+}
+
 /** Cadastra a NF a partir do XML ou do PDF; se a chave já existir sem esses dados, apenas os anexa à NF existente. */
 export async function cadastrarPorDocumento(u: Usuario, doc: Documento, op: { oc?: string; sobMedida?: boolean; obs?: string; tipoNf?: TipoNF; autorizado?: boolean; aguardandoEntrega?: string }) {
   // autorizado: chegada de entrega agendada, confirmada pelo Pré-Recebimento (a permissão é conferida no agendamento)
@@ -257,12 +271,15 @@ export async function cadastrarPorDocumento(u: Usuario, doc: Documento, op: { oc
   if (!oc) throw new Error(`NF ${nf.numero}: a nota não traz o número da OC. Digite a OC para cadastrar.`);
   const busca = textoBusca({ ...nf, oc });
 
-  if (existente?.complemento_de) return anexarNoComplemento(u, existente, nf, xml, origem, oc, busca, tipoNf, motivo);
+  if (existente?.complemento_de) return anexarNoComplemento(u, existente, nf, xml, origem, oc, busca, tipoNf, motivo, doc);
   if (existente) {
     await sql.begin(async (tx) => {
-      await tx`update notas set serie = ${nf.serie}, data_emissao = ${nf.data_emissao}, natureza = ${nf.natureza}, empenho = coalesce(${nf.empenho || null}, empenho),
+      const [atual] = await tx`select numero, chave, tem_xml, fonte from notas where id = ${existente.id} for update`;
+      if (!atual) throw new Error("NF não encontrada.");
+      conferirAnexo(atual as never, nf, doc);
+      await tx`update notas set chave = coalesce(chave, ${nf.chave}), serie = ${nf.serie}, data_emissao = ${nf.data_emissao}, natureza = ${nf.natureza}, empenho = coalesce(${nf.empenho || null}, empenho),
                  tipo_nf = ${tipoNf}, tipo_nf_motivo = ${motivo},
-                 oc = coalesce(oc, ${oc}), dados = ${tx.json(nf.dados as never)}, itens = ${tx.json(nf.itens as never)}, tem_xml = ${!!xml}, fonte = ${origem},
+                 oc = coalesce(oc, ${oc}), dados = ${tx.json(nf.dados as never)}, itens = ${tx.json(nf.itens as never)}, tem_xml = tem_xml or ${!!xml}, fonte = ${origem},
                  busca = ${busca} || ' ' || coalesce(oc, '') where id = ${existente.id}`;
       if (xml) await tx`insert into nota_xml (nota_id, xml, enviado_por) values (${existente.id}, ${xml}, ${u.id})`;
       await registrarEvento(tx, { nota_id: existente.id, tipo: "xml", usuario: u, texto: xml ? "XML da NF-e anexado" : origem === "danfe" ? "Dados da NF-e anexados (lidos do PDF da DANFE)" : "Dados da NF-e anexados (PDF da consulta no Portal da NF-e)" });
@@ -296,23 +313,28 @@ export async function cadastrarPorDocumento(u: Usuario, doc: Documento, op: { oc
  * XML/DANFE enviado para uma NF que tem entrega da falta (complemento) sem os dados da NF-e: os dados vão para o complemento,
  * com os itens da falta (ou todos, sem o Check-list com a falta); a NF original também recebe os dados, se ainda não os tiver.
  */
-async function anexarNoComplemento(u: Usuario, c: NonNullable<PreviaXml["existente"]>, nf: NFLida, xml: string | null, origem: Origem, oc: string, busca: string, tipoNf: TipoNF, motivo: string) {
+async function anexarNoComplemento(u: Usuario, c: NonNullable<PreviaXml["existente"]>, nf: NFLida, xml: string | null, origem: Origem, oc: string, busca: string, tipoNf: TipoNF, motivo: string, doc: Documento) {
   const original = c.complemento_de!;
   const { itensParaComplemento } = await import("./complemento");
-  const [o] = await sql`select tem_xml, fonte, itens from notas where id = ${original}`;
-  const originalSemDados = o && !o.tem_xml && !o.fonte;
   const r = await itensParaComplemento(original, nf.itens);
   const descr = xml ? "XML da NF-e anexado" : origem === "danfe" ? "Dados da NF-e anexados (lidos do PDF da DANFE)" : "Dados da NF-e anexados (PDF da consulta no Portal da NF-e)";
   await sql.begin(async (tx) => {
-    await tx`update notas set chave = ${nf.chave}, serie = ${nf.serie}, data_emissao = ${nf.data_emissao}, natureza = ${nf.natureza}, empenho = coalesce(${nf.empenho || null}, empenho),
+    // trava complemento e original (em ordem de id, para não disputar com outro anexo) e re-confere o estado
+    const travadas = await tx`select id, numero, chave, tem_xml, fonte, itens from notas where id in (${c.id}, ${original}) order by id for update`;
+    const atualC = travadas.find((t) => t.id === c.id);
+    const atualO = travadas.find((t) => t.id === original);
+    if (!atualC) throw new Error("NF não encontrada.");
+    conferirAnexo(atualC as never, nf, doc);
+    const originalSemDadosAgora = !!atualO && !atualO.tem_xml && !atualO.fonte && !(atualO.chave && atualO.chave !== nf.chave);
+    await tx`update notas set chave = coalesce(chave, ${nf.chave}), serie = ${nf.serie}, data_emissao = ${nf.data_emissao}, natureza = ${nf.natureza}, empenho = coalesce(${nf.empenho || null}, empenho),
                tipo_nf = ${tipoNf}, tipo_nf_motivo = ${motivo}, oc = coalesce(oc, ${oc}), dados = ${tx.json(nf.dados as never)}, itens = ${tx.json(r.itens as never)},
-               valor = coalesce(${r.valor}, valor), tem_xml = ${!!xml}, fonte = ${origem}, busca = ${busca} || ' ' || coalesce(oc, '') where id = ${c.id}`;
+               valor = coalesce(${r.valor}, valor), tem_xml = tem_xml or ${!!xml}, fonte = ${origem}, busca = ${busca} || ' ' || coalesce(oc, '') where id = ${c.id}`;
     if (xml) await tx`insert into nota_xml (nota_id, xml, enviado_por) values (${c.id}, ${xml}, ${u.id})`;
     await registrarEvento(tx, { nota_id: c.id, tipo: "xml", usuario: u, texto: `${descr} (entrega da falta). Itens: ${r.desc}.${r.modo === "inteira" ? " O TAV e o Check-list registram o que de fato chegou." : ""}` });
-    if (originalSemDados) {
+    if (originalSemDadosAgora) {
       await tx`update notas set chave = coalesce(chave, ${nf.chave}), serie = ${nf.serie}, data_emissao = ${nf.data_emissao}, natureza = ${nf.natureza},
                  empenho = coalesce(${nf.empenho || null}, empenho), oc = coalesce(oc, ${oc}), dados = ${tx.json(nf.dados as never)},
-                 itens = ${(o.itens as unknown[] | null)?.length ? tx.json(o.itens as never) : tx.json(nf.itens as never)}, tem_xml = ${!!xml}, fonte = ${origem},
+                 itens = ${(atualO!.itens as unknown[] | null)?.length ? tx.json(atualO!.itens as never) : tx.json(nf.itens as never)}, tem_xml = tem_xml or ${!!xml}, fonte = ${origem},
                  busca = ${busca} || ' ' || coalesce(oc, '') where id = ${original}`;
       if (xml) await tx`insert into nota_xml (nota_id, xml, enviado_por) values (${original}, ${xml}, ${u.id})`;
       await registrarEvento(tx, { nota_id: original, tipo: "xml", usuario: u, texto: `${descr} (junto com a entrega da falta, registro nº ${c.id})` });

@@ -11,7 +11,7 @@ import { ItensRapidos } from "./ItensRapidos";
 import { BotaoDocumentos } from "./DocumentosProcesso";
 
 export type LinhaFila = {
-  id: number; numero: string; empresa: string; valor: string; oc: string; dias: string; farol: "verde" | "amarelo" | "vermelho" | null;
+  id: number; etapaId: number | null; numero: string; empresa: string; valor: string; oc: string; dias: string; farol: "verde" | "amarelo" | "vermelho" | null;
   obs: string; comentarios: number; docs: number; docsFaltando: string; faltaDocs?: string[]; faltaAssinaturas?: string[]; sobMedida: boolean; servico: boolean; parcial?: boolean; parcialMotivo?: string; pendenciasAdmin?: string[]; complemento?: boolean; reprovacao: string; idPa: string; editaIdPa: boolean; exigeIdPa: boolean; obsOc: string; arrecadada: boolean; recebida: string; total: string; situacao?: string;
   caixas?: { n: number; fonte: "cxp" | "nf"; parcial: boolean; detalhe: string } | null; // total de caixas da NF (padrão do estoque ou volumes da NF)
 };
@@ -51,7 +51,7 @@ export function FilaTabela({ linhas, botoes, mostrarArrecadacao, laudo = false, 
     if (!ids.length) return;
     if (acao === "reprovar" && !reprovando) return setReprovando(true);
     iniciar(async () => {
-      const r = await acaoTramitar(ids, acao, { obs, visual, laboratorial: lab });
+      const r = await acaoTramitar(ids, acao, { obs, visual, laboratorial: lab, etapasEsperadas: Object.fromEntries(linhas.filter((l) => sel.has(l.id)).map((l) => [l.id, l.etapaId])) });
       setRetorno(r);
       if (r.feitas) {
         setSel(new Set());

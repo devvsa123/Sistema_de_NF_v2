@@ -6,7 +6,7 @@ import type { BotaoFila } from "./FilaTabela";
 import type { Acao } from "@/lib/fluxo";
 
 /** Botões de tramitação na tela de detalhe de uma NF. */
-export function AcoesNota({ id, botoes, avisoReprovacao = "" }: { id: number; botoes: BotaoFila[]; avisoReprovacao?: string }) {
+export function AcoesNota({ id, etapaId, botoes, avisoReprovacao = "" }: { id: number; etapaId: number | null; botoes: BotaoFila[]; avisoReprovacao?: string }) {
   const [obs, setObs] = useState("");
   const [reprovando, setReprovando] = useState(false);
   const [visual, setVisual] = useState("");
@@ -19,7 +19,7 @@ export function AcoesNota({ id, botoes, avisoReprovacao = "" }: { id: number; bo
     if (acao === "reprovar" && !reprovando) return setReprovando(true);
     setErro("");
     iniciar(async () => {
-      const r = await acaoTramitar([id], acao, { obs, visual, laboratorial: lab, separarReprovados: !!avisoReprovacao && separar });
+      const r = await acaoTramitar([id], acao, { obs, visual, laboratorial: lab, separarReprovados: !!avisoReprovacao && separar, etapasEsperadas: { [id]: etapaId } });
       if (r.erros.length) setErro(r.erros.join(" "));
       else {
         setObs("");

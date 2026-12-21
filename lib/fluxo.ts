@@ -152,6 +152,8 @@ export async function registrarEvento(
 /** comentario: a observação foi digitada pela pessoa (aparece em Comentários); sem ela, é mensagem do sistema. */
 export type OpcoesAcao = {
   obs?: string; visual?: string; laboratorial?: string; comentario?: boolean;
+  /** etapa que a tela mostrava ao clicar: avançar/retornar/reprovar só valem se a NF ainda estiver nela (duplo clique/retry não pula etapa) */
+  etapaEsperadaId?: number | null;
   /** reprovar: com o parecer reprovando só parte dos itens, separa esses itens e a NF segue como parcial (senão reprova a NF inteira) */
   separarReprovados?: boolean;
 };
@@ -159,20 +161,27 @@ export type OpcoesAcao = {
 /** Executa uma ação de tramitação em uma NF, validando perfil e caminho dentro de uma transação. */
 export async function executarAcao(u: Usuario, notaId: number, acao: Acao, op: OpcoesAcao = {}): Promise<void> {
   let finalizou = false;
-  // pendências marcadas pelo administrador geral: enquanto abertas, só ele tramita a NF
-  if (u.papel !== "admin" && ["avancar", "retornar", "reprovar", "reabrir", "retirar"].includes(acao)) {
-    const [n] = await sql`select id, numero from notas where id = ${notaId}`;
-    if (n) {
-      const { bloqueioPorPrioridades } = await import("./prioridades");
-      const b = await bloqueioPorPrioridades(u, n as { id: number; numero: string });
-      if (b) throw new Error(b);
-    }
-  }
   await sql.begin(async (tx) => {
     const [nota] = await tx<(NotaMov & { categoria: string })[]>`select id, numero, status, etapa_id, arrecadada_em, armazenada_em, id_pa, exige_id_pa, categoria from notas where id = ${notaId} for update`;
     // Mapa de devolução: mesmo caminho, sem exigência de documentos, ID de PA nem pacote final
     const mapa = nota?.categoria === "mapa";
     if (!nota) throw new Error("NF não encontrada.");
+    // Duplo clique/retry/tela velha: a ação vale para a etapa que a tela mostrava.
+    // Se a NF já saiu dela, recusa sem gerar evento — avançar de novo pularia uma etapa.
+    if (["avancar", "retornar", "reprovar"].includes(acao)) {
+      if (op.etapaEsperadaId == null)
+        throw new Error(`NF ${nota.numero}: atualize a tela e tente de novo.`);
+      if (nota.etapa_id !== op.etapaEsperadaId)
+        throw new Error(`NF ${nota.numero}: esta NF já foi movimentada. Atualize a tela.`);
+    }
+    // Pendências marcadas pelo administrador geral: enquanto abertas, só ele tramita a NF.
+    // A checagem roda dentro da transação, após o lock da NF, para uma pendência criada
+    // no meio do caminho não passar despercebida (a conferência usa a mesma transação).
+    if (u.papel !== "admin" && ["avancar", "retornar", "reprovar", "reabrir", "retirar"].includes(acao)) {
+      const { bloqueioPorPrioridades } = await import("./prioridades");
+      const b = await bloqueioPorPrioridades(u, nota, tx);
+      if (b) throw new Error(b);
+    }
     const etapas = await etapasAtivas(tx);
     if (!acoesPermitidas(u, nota, etapas).includes(acao)) {
       const { atual } = vizinhos(etapas, nota.etapa_id);

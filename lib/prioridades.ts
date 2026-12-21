@@ -1,5 +1,5 @@
 import "server-only";
-import { sql } from "./db";
+import { sql, type Tx } from "./db";
 import type { Usuario } from "./auth";
 import { etapasAtivas, registrarEvento } from "./fluxo";
 import { campoExigido, checklistDaNota, etapaDoCampo, nomeDoCampo, posicaoNoCertificado, regrasDocumentos, valido, campoDispensadoNaModalidade, TIPO_NF, type ModalidadeSobMedida } from "./documentos";
@@ -60,36 +60,36 @@ function atendida(p: Prioridade & { assinaturas_antes: number }, docs: DocDaNota
   return doTipo.some((d) => d.assinaturas.filter((a) => a.integra).length > p.assinaturas_antes);
 }
 
-const SELECT = sql`
+const SELECT = (db: Tx | typeof sql) => db`
   select p.*, n.numero, n.emit_nome as empresa, ne.nome as nota_etapa, n.status, e.nome as etapa, t.nome as tipo_documento
   from prioridades p join notas n on n.id = p.nota_id join etapas e on e.id = p.etapa_id
   left join etapas ne on ne.id = n.etapa_id left join tipos_documento t on t.id = p.tipo_documento_id`;
 
 /** Confere os pedidos abertos (das NF informadas, ou de todas) e fecha os que já foram atendidos. */
-async function conferir(notaIds?: number[]) {
-  const abertas = await sql<(Prioridade & { assinaturas_antes: number })[]>`
-    ${SELECT} where p.resolvido_em is null ${notaIds ? sql`and p.nota_id in ${sql(notaIds.length ? notaIds : [0])}` : sql``} order by p.criado_em`;
+async function conferir(notaIds?: number[], db: Tx | typeof sql = sql) {
+  const abertas = await db<(Prioridade & { assinaturas_antes: number })[]>`
+    ${SELECT(db)} where p.resolvido_em is null ${notaIds ? db`and p.nota_id in ${db(notaIds.length ? notaIds : [0])}` : db``} order by p.criado_em`;
   if (!abertas.length) return [];
   const ids = [...new Set(abertas.map((p) => p.nota_id))];
-  const docs = await sql<DocDaNota[]>`
+  const docs = await db<DocDaNota[]>`
     select d.id, d.nota_id, d.tipo_id, t.exige_assinatura, d.assinaturas, d.campos, d.criado_em
-    from documentos d join tipos_documento t on t.id = d.tipo_id where d.nota_id in ${sql(ids)} and d.removido_em is null`;
+    from documentos d join tipos_documento t on t.id = d.tipo_id where d.nota_id in ${db(ids)} and d.removido_em is null`;
   const etapasSemCampo = [...new Set(abertas.filter((p) => p.tipo === "assinatura" && !p.campo).map((p) => p.etapa_id))];
   const doSetor = new Map<number, Set<string>>();
   if (etapasSemCampo.length)
-    for (const r of await sql`select ue.etapa_id, u.cert_nome from usuario_etapas ue join usuarios u on u.id = ue.usuario_id
-                              where ue.etapa_id in ${sql(etapasSemCampo)} and u.cert_nome is not null`)
+    for (const r of await db`select ue.etapa_id, u.cert_nome from usuario_etapas ue join usuarios u on u.id = ue.usuario_id
+                              where ue.etapa_id in ${db(etapasSemCampo)} and u.cert_nome is not null`)
       doSetor.set(r.etapa_id as number, (doSetor.get(r.etapa_id as number) ?? new Set()).add(String(r.cert_nome).toUpperCase()));
   const restantes: Prioridade[] = [];
   for (const p of abertas) {
     // NF que saiu do trâmite (finalizada, retirada…): o pedido perde o sentido
     const encerrada = p.status !== "em_tramite" && p.status !== "reprovada";
     if (!encerrada && !atendida(p, docs, doSetor)) { restantes.push(p); continue; }
-    const [r] = await sql`update prioridades set resolvido_em = now(), resolvido_como = ${encerrada ? "encerrada" : "feito"}
+    const [r] = await db`update prioridades set resolvido_em = now(), resolvido_como = ${encerrada ? "encerrada" : "feito"}
                           where id = ${p.id} and resolvido_em is null returning id`;
-    if (r && !encerrada) await registrarEvento(sql, { nota_id: p.nota_id, tipo: "ajuste", usuario_nome: "Sistema", texto: `Prioridade do administrador atendida: ${p.rotulo} (${p.etapa})` });
+    if (r && !encerrada) await registrarEvento(db, { nota_id: p.nota_id, tipo: "ajuste", usuario_nome: "Sistema", texto: `Prioridade do administrador atendida: ${p.rotulo} (${p.etapa})` });
   }
-  return marcarOrdem(restantes, await etapasAtivas());
+  return marcarOrdem(restantes, await etapasAtivas(db));
 }
 
 /** Pedidos abertos para a fila: de todas as etapas (para os contadores das abas). */
@@ -100,7 +100,7 @@ export async function prioridadesAbertas() {
 /** Pedidos da NF (abertos e os últimos atendidos/cancelados). */
 export async function prioridadesDaNota(notaId: number) {
   const abertas = await conferir([notaId]);
-  const lista = await sql<Prioridade[]>`${SELECT} where p.nota_id = ${notaId} order by p.resolvido_em is not null, p.criado_em desc limit 30`;
+  const lista = await sql<Prioridade[]>`${SELECT(sql)} where p.nota_id = ${notaId} order by p.resolvido_em is not null, p.criado_em desc limit 30`;
   for (const p of lista) p.aguardando = abertas.find((a) => a.id === p.id)?.aguardando ?? null;
   return lista;
 }
@@ -217,9 +217,9 @@ export async function criarPrioridades(u: Usuario, notaId: number, itens: ItemPr
  * Enquanto houver pedido do administrador aberto, o setor atual não tramita a NF (só o administrador geral).
  * Confere antes se os pedidos já foram atendidos.
  */
-export async function bloqueioPorPrioridades(u: Usuario, nota: { id: number; numero: string }) {
+export async function bloqueioPorPrioridades(u: Usuario, nota: { id: number; numero: string }, db: Tx | typeof sql = sql) {
   if (u.papel === "admin") return null;
-  const abertas = await conferir([nota.id]);
+  const abertas = await conferir([nota.id], db);
   if (!abertas.length) return null;
   return `NF ${nota.numero}: há pendência(s) marcada(s) pelo administrador geral (${abertas.map((p) => `${p.rotulo} — ${p.etapa}`).join("; ")}). Enquanto não forem resolvidas, só o administrador pode tramitar esta NF.`;
 }
