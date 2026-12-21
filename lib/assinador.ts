@@ -51,20 +51,24 @@ export async function camposParaAssinar(u: Usuario, registroId: number, doc: "ta
 }
 
 /**
- * Autorização por função na assinatura (auditoria de segurança, achado S2): campo de
- * assinatura só é assinado por quem tem a etapa/setor responsável por ele (mapa
+ * Autorização por função na assinatura (auditoria de segurança, achado S2): campo
+ * conhecido só é assinado por quem tem a etapa/setor responsável por ele (mapa
  * RESPONSAVEL_CAMPO de lib/documentos.ts), pelo administrador geral ou pelo
- * Vice-Diretor no campo do Diretor. Campo sem setor conhecido não é liberado:
- * só o administrador geral assina, até o documento ser conferido.
+ * Vice-Diretor no campo do Diretor. Campo embutido sem setor conhecido (documento
+ * não padronizado, feito fora do sistema) é liberado para usuário interno: ele não
+ * cumpre pendência de setor nem destrava avanço, e o selo mostra o nome real de
+ * quem assinou — travar quebraria documento externo legítimo (decisão do dono,
+ * 20/12/2026). Na conclusão o rótulo não está guardado, então campo mapeado só
+ * pelo rótulo não é barrado ali; o preparo, com o rótulo, é a trava completa.
  */
-async function exigirSetorDoCampo(u: Usuario, campo: string, rotulo = "", somenteSeMapeado = false) {
+async function exigirSetorDoCampo(u: Usuario, campo: string, rotulo = "") {
   if (u.papel === "admin") return;
   if (u.vice_diretor && /diretor/i.test(campo)) return; // Vice responde pelo Diretor
   const etapas = await etapasAtivas();
   const i = etapaDoCampo({ nome: campo, rotulo } as CampoAssinatura, etapas);
   if (i < 0) {
-    if (somenteSeMapeado) return; // na conclusão o rótulo não está guardado; o preparo já conferiu com ele
-    throw new Error(`O campo "${campo}" não está vinculado a um setor conhecido. Peça ao administrador geral para conferir o documento antes de assinar.`);
+    if (u.papel === "empresa") throw new Error("Assinatura é restrita a usuários internos.");
+    return; // campo desconhecido: liberado para interno, não cumpre pendência
   }
   if (!u.etapas.includes(etapas[i].id))
     throw new Error(`Só quem é do setor ${etapas[i].setor} assina o campo "${campo}".`);
@@ -87,7 +91,7 @@ export async function concluirAssinatura(u: Usuario, id: number, assinaturaBase6
   if (!s) throw new Error("Assinatura não encontrada.");
   if (s.concluido_em) throw new Error("Esta assinatura já foi concluída.");
   if (Date.now() - new Date(s.criado_em).getTime() > VALIDADE_MIN * 60000) throw new Error("O tempo para assinar acabou. Clique em Assinar de novo.");
-  if (s.campo && !/^página \d+$/.test(s.campo as string)) await exigirSetorDoCampo(u, s.campo as string, "", true);
+  if (s.campo && !/^página \d+$/.test(s.campo as string)) await exigirSetorDoCampo(u, s.campo as string);
   // o selo foi desenhado com o certificado guardado; se a pessoa usou outro token, atualiza e pede para assinar de novo
   const cert = await certificadoDoUsuario(u);
   const t = titularDaAssinatura(assinaturaBase64);
