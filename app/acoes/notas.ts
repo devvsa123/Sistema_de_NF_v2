@@ -18,7 +18,7 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : "Erro inesperado."
 const campo = (f: FormData, nome: string) => String(f.get(nome) ?? "").trim();
 
 /** Tramita uma ou várias NF de uma vez. Cada NF é validada individualmente. */
-export async function acaoTramitar(ids: number[], acao: Acao, op: OpcoesAcao = {}) {
+export async function acaoTramitar(ids: number[], acao: Acao, op: OpcoesAcao & { etapasEsperadas?: Record<number, number | null> } = {}) {
   const u = await exigirUsuario();
   if (!ACOES.includes(acao) || !Array.isArray(ids) || ids.length === 0 || ids.length > 200) return { feitas: 0, erros: ["Requisição inválida."] };
   const opcoes = { obs: String(op.obs ?? "").slice(0, 2000), visual: String(op.visual ?? "").slice(0, 30), laboratorial: String(op.laboratorial ?? "").slice(0, 30), separarReprovados: !!op.separarReprovados };
@@ -26,7 +26,8 @@ export async function acaoTramitar(ids: number[], acao: Acao, op: OpcoesAcao = {
   const erros: string[] = [];
   for (const id of ids) {
     try {
-      await executarAcao(u, Number(id), acao, { ...opcoes, comentario: true });
+      const esperada = op.etapasEsperadas?.[Number(id)];
+      await executarAcao(u, Number(id), acao, { ...opcoes, comentario: true, etapaEsperadaId: Number.isInteger(esperada) ? esperada : null });
       feitas++;
     } catch (e) {
       erros.push(msg(e));

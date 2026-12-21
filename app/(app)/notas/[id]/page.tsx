@@ -289,7 +289,7 @@ export default async function DetalheNota({ params, searchParams }: PageProps<"/
                 : <>Há {travas.length} pendência(s) aberta(s): os setores não tramitam esta NF até serem resolvidas, mas você, como administrador geral, pode tramitar.</>}
             </p>
           )}
-          {botoes.length > 0 && <AcoesNota id={nota.id} botoes={botoes} avisoReprovacao={avisoParcial} />}
+          {botoes.length > 0 && <AcoesNota id={nota.id} etapaId={nota.etapa_id} botoes={botoes} avisoReprovacao={avisoParcial} />}
         </div>
       )}
 

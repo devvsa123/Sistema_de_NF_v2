@@ -117,7 +117,7 @@ export default async function MinhaFila({ searchParams }: PageProps<"/">) {
     : await Promise.all([pendenciasAteAgora(notas), caixasDasNotas(notas.map((n) => n.id))]);
   const linhas: LinhaFila[] = notas.map((n) => ({
     caixas: caixas.get(n.id) ?? null,
-    id: n.id, numero: n.numero, empresa: n.emit_nome, valor: moeda(n.valor), oc: n.oc ?? "", recebida: data(n.recebida_em), total: dias(n.dias_total),
+    id: n.id, etapaId: n.etapa_id, numero: n.numero, empresa: n.emit_nome, valor: moeda(n.valor), oc: n.oc ?? "", recebida: data(n.recebida_em), total: dias(n.dias_total),
     dias: aba.chave === "armazenar" ? dias(n.dias_arrecadada) : dias(n.dias_etapa),
     farol: prazo !== null ? farol(Number(n.dias_etapa), prazo) : null,
     obs: n.ultima_obs ?? "", comentarios: n.n_comentarios ?? 0, docs: n.n_docs ?? 0, docsFaltando: [...(pend.get(n.id)?.documentos ?? []), ...(pend.get(n.id)?.assinaturas ?? []).map((a) => `assinatura ${a}`)].join(", "),
