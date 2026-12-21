@@ -17,6 +17,7 @@ export async function GET(req: Request, ctx: RouteContext<"/api/documentos/[id]"
       },
     });
   } catch (e) {
-    return new Response(e instanceof Error ? e.message : "Erro ao ler o arquivo.", { status: 502 });
+    console.error(e);
+    return new Response("Erro ao ler o arquivo. Tente de novo; se continuar, avise o Depósito.", { status: 502 });
   }
 }

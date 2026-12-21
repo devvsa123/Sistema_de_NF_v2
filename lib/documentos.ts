@@ -123,6 +123,19 @@ export async function enviarDocumento(u: Usuario, notaId: number, tipoId: number
   if (arquivo.size > TAMANHO_MAX) throw new Error(`O arquivo tem ${(arquivo.size / 1048576).toFixed(1)} MB; o limite é 25 MB. Reduza o PDF (ex.: “Reduzir tamanho” no leitor de PDF) e envie de novo.`);
   let bytes = new Uint8Array(await arquivo.arrayBuffer());
   if (ext === "pdf" && Buffer.from(bytes.subarray(0, 1024)).toString("latin1").indexOf("%PDF") < 0) throw new Error("O arquivo não é um PDF válido.");
+  // Conferência do conteúdo real (assinatura), não só da extensão: arquivo disfarçado com outra extensão é recusado.
+  if ((ext === "jpg" || ext === "jpeg") && !(bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff))
+    throw new Error("O arquivo não é uma imagem JPG válida.");
+  if (ext === "png" && ![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((b, i) => bytes[i] === b))
+    throw new Error("O arquivo não é uma imagem PNG válida.");
+  if (ext === "xml") {
+    // XML começa com "<" (após BOM e espaços); em UTF-16, o "<" vem acompanhado do byte nulo.
+    let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+    while (i < bytes.length && (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d)) i++;
+    const utf16 = (bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0x3c && bytes[3] === 0x00)
+      || (bytes[0] === 0xfe && bytes[1] === 0xff && bytes[2] === 0x00 && bytes[3] === 0x3c);
+    if (!utf16 && bytes[i] !== 0x3c) throw new Error("O arquivo não é um XML válido.");
+  }
   const marcas = ext === "pdf" ? await marcasDoPdf(bytes) : {};
   if (marcas.nota && marcas.nota !== notaId) {
     const [outra] = await sql`select numero from notas where id = ${marcas.nota}`;

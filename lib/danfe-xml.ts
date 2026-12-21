@@ -52,6 +52,8 @@ const nNF = (s: string) => s.padStart(9, "0").replace(/^(\d{3})(\d{3})(\d{3})$/,
 const FRETE: Record<string, string> = { "0": "0-Emitente", "1": "1-Destinatário", "2": "2-Terceiros", "3": "3-Próprio Rem.", "4": "4-Próprio Dest.", "9": "9-Sem Frete" };
 
 export function dadosDanfe(xml: string) {
+  // Mesmo cuidado do parser principal (lib/nfe.ts): NF-e legítima não usa DOCTYPE/entidades próprias.
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error("O XML contém DOCTYPE/entidades, que não fazem parte de uma NF-e válida.");
   const raiz = no(parser.parse(xml));
   const proc = no(raiz.nfeProc);
   const inf = no(no(proc.NFe ?? raiz.NFe).infNFe);
