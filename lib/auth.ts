@@ -92,13 +92,20 @@ async function abrirSessao(usuarioId: number) {
   });
 }
 
+// Hash fictício só para gastar o mesmo tempo de um bcrypt de verdade quando
+// não há hash real para conferir (usuário inexistente ou senha legada SHA-256).
+const HASH_DUMMY = "$2b$10$CwTycUXWue0Thq9StjUM0uJ8rQ8uQhQ0yQJ9o0V8t1vO1yQkz3k6e";
+
 async function conferirSenha(u: { senha_hash: string | null; senha_legado_sha256: string | null }, senha: string) {
   if (u.senha_hash) return bcrypt.compare(senha, u.senha_hash);
   if (u.senha_legado_sha256) {
     const a = Buffer.from(sha256(senha));
     const b = Buffer.from(u.senha_legado_sha256.trim().toLowerCase());
-    return a.length === b.length && timingSafeEqual(a, b);
+    const confere = a.length === b.length && timingSafeEqual(a, b);
+    await bcrypt.compare(senha, HASH_DUMMY); // tempo uniforme com o caminho bcrypt
+    return confere;
   }
+  await bcrypt.compare(senha, HASH_DUMMY);
   return false;
 }
 
@@ -108,17 +115,33 @@ export async function entrar(loginInformado: string, senha: string): Promise<str
   if (!login || !senha) return invalido;
   const [u] = await sql`select id, senha_hash, senha_legado_sha256, ativo, bloqueado_ate from usuarios where login = ${login}`;
   if (!u) {
-    await bcrypt.compare(senha, "$2b$10$CwTycUXWue0Thq9StjUM0uJ8rQ8uQhQ0yQJ9o0V8t1vO1yQkz3k6e"); // tempo de resposta uniforme
+    await bcrypt.compare(senha, HASH_DUMMY); // tempo de resposta uniforme
     return invalido;
   }
-  if (u.bloqueado_ate && new Date(u.bloqueado_ate) > new Date())
-    return `Muitas tentativas. Aguarde ${MINUTOS_BLOQUEIO} minutos e tente novamente.`;
-  if (!u.ativo || !(await conferirSenha(u as never, senha))) {
-    await sql`update usuarios set falhas_login = falhas_login + 1,
-                bloqueado_ate = case when falhas_login + 1 >= ${MAX_FALHAS} then now() + make_interval(mins => ${MINUTOS_BLOQUEIO}) else bloqueado_ate end
-              where id = ${u.id}`;
+  const bloqueado = Boolean(u.bloqueado_ate && new Date(u.bloqueado_ate) > new Date());
+  // A senha é conferida sempre, mesmo bloqueado ou inativo: quem erra recebe
+  // a mensagem genérica e não aprende que a conta existe/está bloqueada.
+  // O aviso de espera só aparece para quem acertou a senha.
+  if (!(await conferirSenha(u as never, senha))) {
+    // Senha errada durante o bloqueio não incrementa nem prorroga o bloqueio;
+    // conta inativa também não acumula falhas (reativação volta limpa).
+    if (!bloqueado && u.ativo) {
+      // Decaimento: se o bloqueio anterior já expirou, o contador recomeça
+      // em 1 — sem isso, 1 falha a cada 15 min manteria a conta bloqueada
+      // para sempre, inclusive para o dono com a senha certa.
+      await sql`update usuarios set
+                  falhas_login = case when bloqueado_ate is not null and bloqueado_ate <= now() then 1 else falhas_login + 1 end,
+                  bloqueado_ate = case
+                    when (case when bloqueado_ate is not null and bloqueado_ate <= now() then 1 else falhas_login + 1 end) >= ${MAX_FALHAS}
+                      then now() + make_interval(mins => ${MINUTOS_BLOQUEIO})
+                    when bloqueado_ate is not null and bloqueado_ate <= now() then null
+                    else bloqueado_ate end
+                where id = ${u.id}`;
+    }
     return invalido;
   }
+  if (!u.ativo) return invalido;
+  if (bloqueado) return `Muitas tentativas. Aguarde ${MINUTOS_BLOQUEIO} minutos e tente novamente.`;
   // Senha vinda do sistema antigo (SHA-256): regrava em formato seguro no primeiro acesso
   if (!u.senha_hash) {
     await sql`update usuarios set senha_hash = ${await hashSenha(senha)}, senha_legado_sha256 = null where id = ${u.id}`;
